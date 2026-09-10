@@ -3,14 +3,16 @@
 #include <Arduino.h>
 #include "CommunicationTypes.h"
 #include "NetworkManager.h"
-#include "RadarManager.h"
+#include "PikuController.h"
+#include "RadioManager.h"
 #include "SafetyManager.h"
 #include "SensorManager.h"
 
 class TelemetryManager {
  public:
   TelemetryManager(const SensorManager& sensors,
-                   const RadarManager& radar,
+                   const RadioManager& radio,
+                   const PikuController& pikuController,
                    const SafetyManager& safety,
                    const NetworkManager& network);
   void begin();
@@ -21,7 +23,8 @@ class TelemetryManager {
 
  private:
   const SensorManager& sensors_;
-  const RadarManager& radar_;
+  const RadioManager& radio_;
+  const PikuController& pikuController_;
   const SafetyManager& safety_;
   const NetworkManager& network_;
   uint32_t sequence_ = 0;

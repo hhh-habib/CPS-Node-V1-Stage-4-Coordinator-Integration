@@ -1,6 +1,6 @@
 # Embedded HTTP API
 
-Base URL is the currently used node address: normally `http://192.168.4.1` on Soft AP, `http://<STA-IP>`, or `http://node-v1.local` when mDNS is active. All assets and APIs are local; no internet/CDN is required.
+Base URL is the currently used node address: normally the SoftAP address, the STA address, or the configured mDNS hostname. All assets and APIs are local; no internet/CDN is required.
 
 ## Dashboard assets
 
@@ -9,6 +9,15 @@ Base URL is the currently used node address: normally `http://192.168.4.1` on So
 | GET | `/` | Embedded SPA HTML |
 | GET | `/dashboard.css` | Embedded CSS |
 | GET | `/dashboard.js` | Embedded JavaScript |
+| GET | `/cps` | Integrated mobile-first CPS command center HTML |
+| GET | `/cps.css` | Command center CSS |
+| GET | `/cps.js` | Command center JavaScript |
+
+All dashboard asset routes return `Cache-Control: no-store, no-cache, must-revalidate` so older embedded assets cannot survive a firmware update in browser cache. The existing `/` route and its three original assets are unchanged by `/cps`.
+
+`/cps` independently polls `/api/telemetry`, `http://192.168.10.21/data`, and `http://192.168.10.22/data` at nominal 1000 ms intervals with initial phases of 0/300/600 ms. Active movement changes the target interval to 1500 ms. Every source has an independent in-flight guard, 1800 ms short-lived AbortController, last-good timestamp, and error state. Robot CORS remains provided by the existing coordinator-origin integrations.
+
+PIKU 2.0.1 controls use direct `GET /cmd?move=<direction>&seq=<n>` and `GET /mode?set=MANUAL|AUTO`. PIKU 2.1 direct Wi-Fi uses the same sequenced `/cmd` contract, `GET /speed?set=<0..100>`, and direct `/mode`; its alternate nRF24 path uses the Node V1 POST APIs below. The operator selects the PIKU 2.1 movement transport explicitly; there is no automatic failover.
 
 ## Telemetry
 
@@ -16,156 +25,90 @@ Base URL is the currently used node address: normally `http://192.168.4.1` on So
 
 Returns the current structured telemetry frame as JSON with `Cache-Control: no-store`. Serving it increments `communication.frames_served`.
 
+`GET /api/telemetry` and `GET /api/ping` return `Access-Control-Allow-Origin: *` for read-only cross-node dashboards. Wi-Fi configuration and all state-changing routes, including PIKU control, do not enable cross-origin access.
+
 Top-level fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `node_id` | string | Stable node address/identity (`NODE-V1`) |
-| `node_name` | string | Human-readable system role |
+| `schema_version` | string | Telemetry contract version |
+| `node_id` | string | Stable identity (`NODE-V1`) |
+| `node_name` | string | Human-readable identity |
+| `node_role` | string | `fixed_environment_rf_node` |
+| `capabilities` | object | Environment, safety, Wi-Fi, nRF24 and TFT enabled; radar disabled |
 | `seq` | integer | Monotonic telemetry-frame sequence |
 | `uptime_ms` | integer | Node uptime from `millis()` |
 | `frame_age_ms` | integer | Age of the current 4 Hz telemetry frame |
 | `environment` | object | Environmental sensor payload |
-| `radar` | object | Directional observation state and recent samples |
+| `nrf24` | object | Radio hardware, listener, counters and peer observation |
 | `alarm` | object | Authoritative server safety state |
 | `thresholds` | object | Current compiled safety thresholds |
 | `wifi` | object | AP/STA link state |
 | `system` | object | MCU/build/memory information |
-| `communication` | object | Application-layer metrics |
+| `communication` | object | HTTP application metrics |
 
-`environment` fields:
+### Environment and safety
 
-- `temperature_c`, `humidity_pct`: number or `null` before any valid sample.
-- `gas_raw`, `gas_filtered`: 12-bit ADC raw and moving-average values; not ppm.
-- `mq2_warming_up`: gas alarm gating state.
-- `flame`: active-low digital detection state.
-- `validity.temperature`, `.humidity`, `.gas`, `.flame`: whether the latest acquisition was valid.
-- `age_ms.temperature`, `.humidity`, `.gas`, `.flame`: age of the last valid/update timestamp, or `null` if unavailable.
+`environment` preserves temperature, humidity, MQ-2 raw/filtered ADC, warm-up state, flame state, validity, and age fields. MQ-2 values are not ppm. `alarm` remains controlled only by `SafetyManager`; its mask is 1 high gas, 2 high temperature, and 4 flame. Threshold fields are unchanged.
 
-`radar` fields:
+### nRF24
 
-- `mode`: `CONTINUOUS` or `MANUAL`.
-- `running`: whether continuous movement is active.
-- `servo_ready`: whether the 50 Hz servo PWM channel initialized and passed frequency validation.
-- `angle`: current logical 0-180 degree head angle (0 left, 90 front, 180 right).
-- `sample_angle`: logical angle captured when the latest ultrasonic measurement was triggered; `distance_cm` belongs to this angle, not necessarily the newer moving `angle`.
-- `direction`: `LEFT_TO_RIGHT`, `RIGHT_TO_LEFT`, or `STATIONARY`.
-- `distance_cm`: latest valid 2-150 cm range or `null`.
-- `distance_valid`: whether `distance_cm` represents a valid in-range echo.
-- `ultrasonic_status`: `VALID`, `NO_ECHO`, `OUT_OF_RANGE`, or `FAULT`.
-- `sample_seq`: monotonic HC-SR04 measurement completion count.
-- `sample_age_ms`: last measurement age or `null`.
-- `max_range_cm`: visualization/filter radius (150 cm).
-- `dot_persistence_ms`: recent-measurement retention (3500 ms).
-- `detections`: arrays in `[angle_deg, distance_cm, age_ms]` form. These are recent measurements, not tracked objects.
+- `hardware`: `READY` or `ERROR`.
+- `initialized`, `chip_detected`, `listening`: explicit hardware/runtime booleans.
+- `channel`, `data_rate`, `pa_level`: compiled radio configuration.
+- `rx_packets`, `tx_success`, `tx_failure`: monotonic counters.
+- `tx_attempts`: all attempted RF transmissions, including attempts made while RF hardware is unavailable.
+- `last_rx_age_ms`, `last_tx_age_ms`: age or `null` when no event occurred.
+- `peer`: RF reachability state, `ONLINE` or `OFFLINE`.
+- `peer_reachable`: true while either a valid PIKU heartbeat or a successful valid-command RF ACK is within the 5000 ms peer freshness window.
+- `peer_ever_seen`, `last_peer_proof_age_ms`: whether/when either reachability proof was last observed.
+- `heartbeat_state`: `UNSEEN`, `FRESH`, or `STALE`; independent of RF peer reachability.
+- `heartbeat_ever_seen`, `heartbeat_fresh`, `last_heartbeat_age_ms`: heartbeat-only diagnostics.
+- `successful_ack_ever_seen`, `successful_ack_fresh`, `last_successful_ack_age_ms`: successful valid-command RF ACK diagnostics.
+- `last_packet_type`, `last_source`: received-packet metadata.
+- `last_rf_ack`: RF24 `write()` acknowledgement result for the most recent TX attempt, or `null` before one.
 
-`alarm` fields:
+`nrf24.piku21_control` provides sender diagnostics: `last_command`, `last_value`, `last_sequence`, `last_tx_age_ms`, `active_movement`, controller lease state/active/expired/remaining time, timeout count, command TX success/failure counts, and the last command RF ACK result.
 
-- `active`: true when any centralized alarm cause is active.
-- `state`: `ALARM` or `NORMAL`.
-- `cause_mask`: bit mask (`1` high gas, `2` high temperature, `4` flame).
-- `causes`: zero or more of `HIGH_GAS`, `HIGH_TEMPERATURE`, `FLAME`.
-- `summary`: display-ready combined cause text.
+`peer: ONLINE` does not imply a fresh application heartbeat: a recent successful valid-command RF ACK is also direct reachability proof. Consult the separate heartbeat fields when diagnosing receive/listening availability.
 
-`thresholds` fields:
+### Wi-Fi, system and HTTP
 
-- `gas_alarm_raw`, `gas_clear_raw`.
-- `temperature_alarm_c`, `temperature_clear_c`.
+`wifi` preserves AP SSID/IP/client count, STA configuration/connection/status/SSID/IP/RSSI/channel/quality, hostname and mDNS state. Saved passwords are never returned.
 
-`wifi` fields:
+`system` reports MCU, firmware, build, free heap, free PSRAM and flash bytes.
 
-- `ap.ssid`, `ap.ip`, `ap.clients`.
-- `sta.configured`, `sta.connected`, `sta.status`, `sta.ssid`, `sta.ip`.
-- `sta.rssi`: dBm when connected, otherwise 0.
-- `sta.channel`: associated channel when connected, otherwise 0.
-- `sta.quality_pct`, `sta.quality`: derived display mapping from RSSI (`EXCELLENT`, `GOOD`, `FAIR`, `WEAK`, or `UNAVAILABLE`).
-- `hostname`, `mdns_active`, `mdns_url`.
-
-`system` fields:
-
-- `mcu`, `firmware`, `build`.
-- `free_heap`, `free_psram`, `flash_bytes` in bytes.
-
-`communication` fields:
-
-- `telemetry_hz`: nominal node-frame update rate.
-- `frames_served`: completed telemetry responses.
-- `commands_received`: accepted command count.
-- `last_command_id`, `last_command`, `last_ack`, `last_command_age_ms`.
-- `last_command_apply_latency_ms`: node-side `APPLIED` time minus command-receive time, or `null` until an applied command exists.
-- `api_errors`: invalid route/request/queue-busy responses.
-
-The browser separately reports **Command Accept RTT** (POST through HTTP 202), **Node Apply Latency** (the firmware field above), and **Command Applied RTT** (browser send time through observing the same command ID with an `APPLIED` telemetry acknowledgement). Missing values are displayed as `--` rather than estimated.
+`communication` reports `telemetry_hz`, `frames_served`, `ping_requests`, `wifi_requests`, `piku_control_requests`, and `api_errors`. The removed radar command queue and its acknowledgement metrics are not retained.
 
 ## Ping / link test
 
 ### `GET /api/ping`
 
-Response:
-
-```json
-{"ok":true,"node_ms":837214,"telemetry_seq":1548}
-```
-
-The browser runs 10 sequential requests and reports sample count, average/minimum/maximum RTT, and failed application requests. This is an **application-layer link test**, not BER or RF packet-loss measurement.
-
-## Radar commands
-
-### `POST /api/command`
-
-Content type: `application/x-www-form-urlencoded`.
-
-Parameter: `action=<command>`.
-
-| Action | Result |
-|---|---|
-| `RADAR_CONTINUOUS` | Select continuous mode and start sweeping |
-| `RADAR_MANUAL` | Select manual mode and stop sweeping |
-| `RADAR_START` | Select/start continuous mode |
-| `RADAR_PAUSE` | Pause an active continuous sweep |
-| `LOOK_LEFT` | Manual position 0 degrees, settle, then measure |
-| `LOOK_FRONT` | Manual position 90 degrees, settle, then measure |
-| `LOOK_RIGHT` | Manual position 180 degrees, settle, then measure |
-| `RADAR_SCAN` | Manual measurement at the current angle |
-
-Acceptance response (HTTP 202):
-
-```json
-{"ok":true,"command_id":17,"action":"LOOK_FRONT","ack":"ACCEPTED","node_ms":837214}
-```
-
-`ACCEPTED` means validated and placed in the single-slot command queue; its HTTP timing is Command Accept RTT only. The main loop applies it and changes telemetry `last_ack` to `APPLIED:RADAR_STATE_UPDATED`. The browser waits for that same command ID before calculating Command Applied RTT. A request made while the slot is still occupied receives HTTP 409 `command_queue_busy`.
+Returns `ok`, node uptime and telemetry sequence. The dashboard runs 10 sequential requests and reports application-layer RTT and failed requests; this is not BER or RF packet-loss measurement.
 
 ## Wi-Fi control
 
-### `GET /api/wifi/scan`
+- `GET /api/wifi/scan`: starts or polls an asynchronous scan and returns SSID, RSSI, channel and security presence. It never returns passwords.
+- `POST /api/wifi/connect`: accepts required `ssid` and optional `password`, stores valid credentials in NVS and begins association.
+- `POST /api/wifi/disconnect`: disconnects STA and suspends reconnect for the boot while retaining credentials.
+- `POST /api/wifi/forget`: disconnects STA, clears stored credentials and leaves SoftAP active.
 
-Starts/polls an asynchronous scan. While active:
+The former `POST /api/command` radar endpoint is removed.
 
-```json
-{"running":true,"networks":[]}
-```
+## PIKU 2.1 control
 
-Completed response contains `networks[]` entries with `ssid`, `rssi`, `channel`, and `secure`. Passwords are never present.
+These state-changing endpoints accept URL-encoded form/query parameters using the existing `WebServer` request style. They intentionally have no cross-origin response header, so a controller served by Node V1 can call them same-origin without broadening the existing CORS policy.
 
-### `POST /api/wifi/connect`
+| Method | Route | Parameter | Behavior |
+|---|---|---|---|
+| POST | `/api/piku21/drive` | `command=FORWARD|BACKWARD|LEFT|RIGHT` | A first direction or direction change sends immediately. The same currently active direction renews the 600 ms lease without immediate duplicate RF TX. |
+| POST | `/api/piku21/stop` | none | Clears movement and lease state before sending STOP immediately. Repetition is safe. |
+| POST | `/api/piku21/speed` | `percent=<integer>` | Clamps a syntactically valid integer to 0-100 and sends SPEED without creating or renewing a movement lease. |
 
-Form parameters: required `ssid`, optional `password`. Valid credentials are stored in NVS and association begins; response is HTTP 202 with status `CONNECTING`. Submitting the already saved SSID with an empty password reuses the saved password without exposing it.
+A successful request means the command was validated and accepted. Responses include `rf_transmitted`: it is false only for a same-active-direction lease-only renewal. `rf_ack` reports the acknowledgement result of the most recent RF command; when `rf_transmitted=false`, no new RF ACK attempt occurred. Drive responses also include the active lease state; SPEED preserves movement only when its independently renewed lease is still fresh.
 
-### `POST /api/wifi/disconnect`
-
-Disconnects STA and suspends automatic STA reconnect for this boot. Saved credentials remain. Soft AP stays active.
-
-### `POST /api/wifi/forget`
-
-Disconnects STA, clears SSID/password from NVS, and leaves Soft AP active.
+Controllers must renew the held direction approximately every 200-250 ms and send STOP immediately on button release, cancellation, page shutdown, or controller error. If renewals stop, Node V1 clears movement and transmits STOP at the 600 ms lease limit.
 
 ## Errors
 
-API errors use JSON:
-
-```json
-{"ok":false,"error":"invalid_action"}
-```
-
-Relevant codes are `missing_action`, `invalid_action`, `command_queue_busy`, `missing_ssid`, `invalid_credentials_format`, and `not_found`. They increment `communication.api_errors`.
+API errors use `{"ok":false,"error":"code"}`. PIKU validation errors are `missing_command`, `invalid_drive_command`, `missing_percent`, and `invalid_percent`; existing Wi-Fi and not-found errors are unchanged. Errors increment `communication.api_errors`.

@@ -3,16 +3,17 @@
 #include <WebServer.h>
 #include "CommunicationTypes.h"
 #include "NetworkManager.h"
+#include "PikuController.h"
 #include "TelemetryManager.h"
 #include "WebDashboard.h"
 
 class CommunicationManager {
  public:
-  CommunicationManager(NetworkManager& network, TelemetryManager& telemetry);
+  CommunicationManager(NetworkManager& network,
+                       TelemetryManager& telemetry,
+                       PikuController& pikuController);
   void begin();
   void update();
-  bool consumeCommand(NodeCommand& command);
-  void acknowledgeCommand(uint32_t commandId, bool applied, const String& detail = "");
   const CommunicationStats& stats() const;
 
  private:
@@ -20,17 +21,19 @@ class CommunicationManager {
   WebDashboard dashboard_;
   NetworkManager& network_;
   TelemetryManager& telemetry_;
+  PikuController& pikuController_;
   CommunicationStats stats_;
-  NodeCommand pendingCommand_;
-  bool commandPending_ = false;
-  uint32_t nextCommandId_ = 1;
 
   void handleTelemetry();
   void handlePing();
-  void handleCommand();
   void handleWifiScan();
   void handleWifiConnect();
   void handleWifiDisconnect(bool forget);
+  void handlePikuDrive();
+  void handlePikuStop();
+  void handlePikuSpeed();
+  void sendPikuResult(const char* command, bool rfAck, bool rfTransmitted = true);
   void sendApiError(int status, const String& code);
-  static NodeCommandType parseCommand(const String& action);
+  static RadioCommand parseMovementCommand(String command);
+  static bool parseClampedPercent(String value, uint8_t& percent);
 };
