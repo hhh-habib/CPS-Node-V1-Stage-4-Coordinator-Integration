@@ -32,7 +32,7 @@ http://192.168.10.1/cps
 
 The page is designed to show CPS Node V1, PIKU 2.0.1, and PIKU 2.1 Rev A Stage 4. It polls Node V1 locally and polls the robots at the endpoints selected by the peer registry. It can send robot commands using the appropriate direct Wi-Fi path, or use Node V1's explicitly selected nRF24 path for PIKU 2.1.
 
-The complete three-node physical integration test is still pending.
+The reported final integration test physically passed with Node V1 and both PIKUs operating together. See [the physical-validation record](docs/STAGE4_COORDINATOR_PHYSICAL_VALIDATION.md) for the observed result and its evidence limits.
 
 ## How does Node V1 talk to robots?
 
@@ -84,7 +84,7 @@ The peer registry is a fixed two-entry address book for the two robots. It can r
 - last telemetry and control activity;
 - selected and available transports.
 
-Node V1 implements `GET /api/peers` and the registration, override, health, and control-session routes documented in `docs/API.md`. Robot-side periodic registration and dynamic CORS compatibility remain later work.
+Node V1 implements `GET /api/peers` and the registration, override, health, and control-session routes documented in `docs/API.md`. The final integrated test reported both robots registering with Node V1 and operating through `/cps`; the coordinator's source-side registry rules remain those documented here and in the API reference.
 
 ## What do ONLINE, STALE, and OFFLINE mean?
 
@@ -140,4 +140,4 @@ This cooperative design avoids long application delays. STOP and active movement
 
 PIKU 2.0.1 is the existing mobile CPS agent. PIKU 2.1 Advanced Firmware is the newer standalone mobile-robot foundation, and PIKU 2.1 Stage 4 adapts it for the shared CPS. Node V1 is the stationary environmental and coordination center that brings their system view together.
 
-The next mission is to complete the bounded robot compatibility patches and physically validate all three nodes together.
+The current milestone is a reported physical pass for all three nodes together. Planned research beyond this frozen coordinator includes localization, mapping, vision/TinyML, measured communication studies, custom hardware, multi-agent missions, ROS 2, and SLAM; none of those future items is implemented here.

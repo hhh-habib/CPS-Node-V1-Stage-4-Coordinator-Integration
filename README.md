@@ -2,7 +2,15 @@
 
 CPS Node V1 is the fixed environmental sensing and coordination node of the IUB-IRCPS multi-node cyber-physical robotics platform. This Stage 4 firmware provides the centralized `/cps` command center, Wi-Fi-first communication, robot endpoint and health management, environmental telemetry, SoftAP/STA networking, and secondary nRF24 communication for cooperation with PIKU mobile agents.
 
-This repository is the frozen coordinator-integration snapshot. It preserves the physically observed Node V1 SoftAP/STA baseline and the communication-first firmware at the point prepared for final three-node integration. It does **not** claim that the complete Node V1 + PIKU 2.0.1 + PIKU 2.1 system has already passed end-to-end physical validation.
+This repository is the frozen coordinator-integration snapshot. It preserves the physically observed Node V1 SoftAP/STA baseline and the communication-first firmware used for the final integration milestone. The reported final test establishes a physical pass for Node V1 + PIKU V2.0.1 + PIKU 2.1 operating together on the shared `realme2pro` network, while the firmware remains unchanged.
+
+## Study this repository
+
+- [SOFTWARE_EXPLANATION.md](SOFTWARE_EXPLANATION.md) — beginner-friendly explanation of the coordinator software.
+- [SOFTWARE_ALGORITHMS.md](SOFTWARE_ALGORITHMS.md) — source-verified algorithms for sensing, networking, peer management, `/cps`, health monitoring, command safety, and recovery.
+- [ARCHITECTURE_DIAGRAM.md](ARCHITECTURE_DIAGRAM.md) — Mermaid diagrams for Node V1 internals, communication-first scheduling, standalone/integrated modes, repository relationships, the three-node platform, and the research roadmap.
+
+In one line: **CPS Node V1 = fixed sensing + coordinator + `/cps` command center; PIKU V2.0.1 = mobile CPS agent; PIKU 2.1 Rev A = advanced mobile CPS agent.** Together they form the reported physically validated IUB-IRCPS distributed three-node CPS platform.
 
 ## What this repository is
 
@@ -45,6 +53,8 @@ PIKU 2.1 Advanced Firmware establishes the standalone robot intelligence. Its St
 
 ## Related repositories
 
+- [CPS Node V1 Stage 4 Coordinator Integration](https://github.com/hhh-habib/CPS-Node-V1-Stage-4-Coordinator-Integration) — this fixed sensing and coordinator repository.
+- [PIKU V2.0.1 Stage 3 CPS Integration](https://github.com/hhh-habib/PIKU-V2.0.1-Stage-3-CPS-Integration) — the mobile CPS-agent integration repository used in the three-node platform.
 - [PIKU 2.1 Rev A — Advanced Firmware](https://github.com/hhh-habib/PIKU-2.1-Rev-A-Advanced-Firmware) — the validated standalone advanced mobile-robot firmware foundation.
 - [PIKU 2.1 Rev A — Stage 4 CPS Integration](https://github.com/hhh-habib/PIKU-2.1-Rev-A-Stage-4-CPS-Integration) — the advanced PIKU mobile agent migrated into the multi-node CPS architecture.
 - [PIKU V2.0.1 Advanced Firmware](https://github.com/hhh-habib/PIKU-V2.0.1-Advanced-Firmware) — the existing ESP32 mobile CPS agent and its advanced sensing, control, and autonomy firmware.
@@ -213,17 +223,17 @@ See [docs/API.md](docs/API.md) for the response schema and exact contracts, and 
 
 The Stage 4 coordinator baseline records observed successful ESP32-S3 boot, environmental telemetry, embedded dashboards, the `IUB-IRCPS` SoftAP at `192.168.10.1`, STA association to a real phone hotspot, DHCP addressing, simultaneous AP+STA operation, dashboard access through both paths, stable communication during the session, nRF initialization reporting `READY`, and no abnormal reboot/crash observed during that test.
 
-See [Stage 4 coordinator physical validation](docs/STAGE4_COORDINATOR_PHYSICAL_VALIDATION.md) for the concise evidence boundary.
+The final three-node integration test subsequently reported **FULL THREE-NODE CPS INTEGRATION — PHYSICAL PASS**: Node V1 and both PIKUs were online; both robots registered; both telemetry feeds were available through `/cps`; both robots were controlled from `/cps`; MANUAL, AUTO, and STOP were tested; independent robot SoftAP/STA access was retained; and no abnormal crash or reboot was observed during the reported session. Responsiveness was qualitatively reported as very good, not instrumented.
 
-## Current limitations
+See [Stage 4 coordinator physical validation](docs/STAGE4_COORDINATOR_PHYSICAL_VALIDATION.md) for the dated final result, preserved earlier history, and evidence boundaries.
 
-- Final PIKU 2.1 registration/dynamic-origin CORS compatibility remains pending.
-- The PIKU 2.0.1 dynamic endpoint compatibility patch remains pending.
-- Final Node V1 + PIKU 2.0.1 + PIKU 2.1 end-to-end physical validation remains pending.
+## Current evidence limits
+
 - A long integrated soak has not yet been completed.
 - Instrumented latency distributions and formal Wi-Fi/nRF range measurements have not been recorded.
 - nRF24 is secondary; no automatic transport failover is implemented.
 - MQ-2 output is qualitative raw/filtered ADC evidence, not ppm.
+- The prototype is not certified industrial, fire, gas, or life-safety equipment.
 
 ## Repository structure
 
@@ -236,6 +246,8 @@ docs/bringup/                  historical known-good bring-up evidence; not comp
 platformio.ini                 ESP32-S3 PlatformIO environment
 FINAL_HARDWARE_VALIDATION.md   preserved earlier physical baseline
 SOFTWARE_EXPLANATION.md        beginner-oriented system guide
+SOFTWARE_ALGORITHMS.md         source-verified algorithm guide
+ARCHITECTURE_DIAGRAM.md        GitHub-renderable architecture and roadmap diagrams
 ```
 
 Generated `.pio` content, caches, logs, temporary files, editor-local state, and build binaries are excluded. The private configuration needed for the runnable backup remains in the source tree; do not publish or quote its credential values.
@@ -253,11 +265,17 @@ git diff --check
 
 The environment preserves the validated 16 MB flash, `default_16MB.csv` partition, and `qio_opi` PSRAM configuration. `COM7` is a workstation-specific upload/monitor setting; adjust only for the target workstation. Building does not flash hardware.
 
-## Research roadmap
+## CPS Research Roadmap
 
-The next authorized integration mission is to apply the bounded PIKU compatibility patches, then run the complete three-node test on a shared network. That session should verify periodic registration, dynamic endpoints, bounded CORS, every low-speed movement/STOP path, Wi-Fi/nRF selection without motion transfer, fault recovery, environmental alarms, a long soak, and instrumented communication observations.
+**Past:** PIKU V1 → PIKU V2.0 → PIKU V2.0.1 established the evolving mobile-robot foundation.
 
-Until that work is deliberately authorized, this Node V1 coordinator baseline is frozen for the upcoming REACT demonstration.
+**Current evolution:** CPS Node V1 supplies fixed sensing and coordination; PIKU V2.0.1 Stage 3 and PIKU 2.1 Rev A Stage 4 supply the two mobile CPS agents.
+
+**Current milestone:** Node V1 + PIKU V2.0.1 + PIKU 2.1 = a reported, physically validated distributed three-node CPS with centralized human supervision and independent local robot autonomy.
+
+**Planned future research:** localization, mapping, computer vision, TinyML/edge AI, a custom PCB, improved sensing/calibration, autonomous multi-agent missions, instrumented communication studies, ROS 2, and SLAM. These items are planned; they are not implemented by the frozen Stage 4 coordinator firmware.
+
+See the [visual CPS research roadmap](ARCHITECTURE_DIAGRAM.md#diagram-f--cps-research-roadmap).
 
 ## Author and research role
 
