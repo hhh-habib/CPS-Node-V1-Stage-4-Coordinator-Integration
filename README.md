@@ -1,144 +1,268 @@
-# CPS Node V1 Software Development
+# CPS Node V1 — Stage 4 Coordinator Integration
 
-**ESP32-S3 Firmware, Environmental Safety, Wi-Fi + nRF24 Communication, and Browser Telemetry**
+CPS Node V1 is the fixed environmental sensing and coordination node of the IUB-IRCPS multi-node cyber-physical robotics platform. This Stage 4 firmware provides the centralized `/cps` command center, Wi-Fi-first communication, robot endpoint and health management, environmental telemetry, SoftAP/STA networking, and secondary nRF24 communication for cooperation with PIKU mobile agents.
 
-This private repository contains the production PlatformIO/Arduino firmware and software-engineering documentation for CPS Node V1. It covers ESP32-S3 environmental acquisition, centralized safety state, AP+STA networking, nRF24 communication readiness, HTTP/JSON telemetry, the embedded browser dashboard, TFT presentation, and supporting architecture documentation.
+This repository is the frozen coordinator-integration snapshot. It preserves the physically observed Node V1 SoftAP/STA baseline and the communication-first firmware at the point prepared for final three-node integration. It does **not** claim that the complete Node V1 + PIKU 2.0.1 + PIKU 2.1 system has already passed end-to-end physical validation.
 
-Firmware 1.3.0 retains the fixed environmental CPS sensing, safety, and dual-wireless endpoint while hardening Node V1 as the communication-first Stage 4 coordinator. HTTP is serviced before background sensing/display work through bounded `PriorityWebServer` ownership windows; Wi-Fi candidates are promoted to last-known-good only after stable association; nRF24 remains a low-duty secondary transport; and a two-peer registry now feeds dynamic, movement-safe `/cps` endpoints.
+## What this repository is
 
-The firmware reports application-layer sequence, freshness, HTTP service/error counts, Wi-Fi RSSI/channel and AP/STA state, plus explicit nRF24 hardware/listener/counter/peer state. It does not claim Wi-Fi BER/SNR or verified nRF24 peer exchange before a second radio is tested.
+Node V1 is not another mobile robot. It is the platform's:
 
-The prior integrated hardware baseline is [FINAL_HARDWARE_VALIDATION.md](FINAL_HARDWARE_VALIDATION.md). The authorized September 8 hardware change and current production pin map are recorded in [docs/NODE_V1_NRF24_UPGRADE.md](docs/NODE_V1_NRF24_UPGRADE.md); historical bring-up evidence remains unchanged.
+- fixed environmental sensing node;
+- main CPS coordinator and Wi-Fi communication hub;
+- centralized command-center host;
+- logical peer, endpoint, telemetry-health, and control-health manager;
+- secondary nRF24 endpoint for bounded experimental machine-to-machine control.
 
-## Companion Physical Development Repository
+The PIKU robots remain mobile agents and retain their own local autonomy, sensing, safety behavior, and direct Wi-Fi control endpoints.
 
-The public [CPS Node V1 Physical Development repository](https://github.com/hhh-habib/CPS-Node-V1-Physical-Development) contains the prototype photographs, circuit and power documentation, communication and system diagrams, dashboard evidence, bill of materials and cost, and functional validation evidence. This software repository links to that physical record rather than duplicating it.
+## Research context
 
-## Hardware
+The repository records one stage in a distributed Intelligent Robotics and Cyber-Physical Systems research platform:
 
-- ESP32-S3 N16R8: 16 MB flash, 8 MB OPI PSRAM, dual-core 240 MHz, Wi-Fi/BLE
-- DHT22 temperature/humidity sensor
-- MQ-2 analog gas/smoke sensor (raw ADC only; no ppm claim)
-- Active-low digital flame sensor
-- nRF24L01+PA+LNA SMA transceiver on a regulated breakout adapter
-- ST7735S 128x160 TFT, `INITR_BLACKTAB`, rotation 3
+```text
+PIKU 2.1 Rev A — Advanced Firmware
+        |
+        | validated standalone mobile-robot foundation
+        v
+PIKU 2.1 Rev A — Stage 4 CPS Integration
+        |
+        | CPS-connected advanced mobile agent
+        +----------------------+
+                               |
+PIKU 2.0.1 --------------------+
+existing mobile CPS agent      |
+                               v
+                        CPS Node V1
+                  fixed sensing + coordinator
+                     + central /cps dashboard
+                               |
+                               v
+                    IUB-IRCPS multi-node CPS
+```
 
-### GPIO summary
+PIKU 2.1 Advanced Firmware establishes the standalone robot intelligence. Its Stage 4 repository migrates that robot into the CPS architecture. PIKU 2.0.1 supplies the existing mobile CPS-agent baseline. This repository supplies the fixed sensing, coordination, communication management, and system-level command-center role.
+
+## Related repositories
+
+- [PIKU 2.1 Rev A — Advanced Firmware](https://github.com/hhh-habib/PIKU-2.1-Rev-A-Advanced-Firmware) — the validated standalone advanced mobile-robot firmware foundation.
+- [PIKU 2.1 Rev A — Stage 4 CPS Integration](https://github.com/hhh-habib/PIKU-2.1-Rev-A-Stage-4-CPS-Integration) — the advanced PIKU mobile agent migrated into the multi-node CPS architecture.
+- [PIKU V2.0.1 Advanced Firmware](https://github.com/hhh-habib/PIKU-V2.0.1-Advanced-Firmware) — the existing ESP32 mobile CPS agent and its advanced sensing, control, and autonomy firmware.
+- [CPS Node V1 Physical Development](https://github.com/hhh-habib/CPS-Node-V1-Physical-Development) — the physical-development, architecture, and bounded validation record for Node V1.
+
+## System architecture
+
+The main data and control paths are:
+
+```text
+phone / laptop browser
+        |
+        +-- GET Node V1 /cps and /api/telemetry
+        |
+        +-- direct HTTP telemetry/control --> PIKU 2.0.1
+        |
+        +-- direct HTTP telemetry/control --> PIKU 2.1 Rev A
+        |
+        +-- selected same-origin control --> Node V1 --> nRF24 --> PIKU 2.1
+
+Node V1 peer registry: identity + current endpoint + evidence + separate health
+```
+
+Wi-Fi/HTTP is the primary transport for the dashboard, robot control, telemetry, peer health, endpoint management, and shared-router or phone-hotspot operation. Node V1's SoftAP is the recovery and legacy integration network. nRF24 is an optional, low-duty secondary path and is not an automatic failover mechanism.
+
+## Hardware platform and pin mapping
+
+The current production target is an ESP32-S3 N16R8 with 16 MB flash and 8 MB OPI PSRAM, a DHT22, an MQ-2 analog module, an active-low flame sensor, an ST7735S 128 × 160 TFT, and an nRF24L01+PA+LNA module on a regulated adapter.
 
 | GPIO | Function |
 |---:|---|
-| 4 | MQ-2 analog output through divider |
+| 4 | MQ-2 analog output through the documented divider |
 | 5 | DHT22 data |
 | 6 | Flame sensor digital output |
 | 8 | ST7735S reset |
 | 9 | ST7735S D/C |
 | 10 | ST7735S chip select |
-| 11 | Shared SPI MOSI: ST7735S + nRF24 |
-| 12 | Shared SPI SCK: ST7735S + nRF24 |
+| 11 | Shared SPI MOSI: TFT + nRF24 |
+| 12 | Shared SPI SCK: TFT + nRF24 |
 | 13 | Shared SPI MISO: nRF24 |
 | 14 | nRF24 CE |
 | 15 | nRF24 CSN |
-| 16 | Free / reserved |
+| 16 | Free/reserved after the Stage 4 hardware reformation |
 
-GPIO 1/2, 7, 16-21, 35-37, and other expansion pins remain free or reserved as documented.
+The TFT and nRF24 share the ESP32 hardware SPI bus and use independent chip-select pins. [FINAL_HARDWARE_VALIDATION.md](FINAL_HARDWARE_VALIDATION.md) preserves the earlier integrated physical baseline. The later authorized [nRF24 upgrade record](docs/NODE_V1_NRF24_UPGRADE.md) documents removal of the retired SG90/HC-SR04 production functions and is authoritative for the current Stage 4 pin use. Historical bring-up code remains evidence and is not compiled.
 
 ## Firmware architecture
 
-- `NodeConfig`: node identity, timing, calibration, safety thresholds, and Wi-Fi constants.
-- `PinConfig`: the current ESP32-S3 GPIO map.
-- `SensorManager`: scheduled DHT22, filtered MQ-2 raw ADC, flame acquisition, validity, and freshness.
-- `RadioManager`: fail-safe RF24 initialization on the display-owned SPI bus, bounded receive polling, half-duplex transmit, counters, health, ACK-aware peer reachability, and independent heartbeat freshness.
-- `PikuController`: protocol-compatible movement/SPEED packet construction, nonzero sequence allocation, immediate direction changes, lease-only same-direction renewal, 250 ms movement refresh, 600 ms controller lease, timeout STOP, and command diagnostics.
-- `SafetyManager`: single source of truth for flame, high-gas, and high-temperature alarms.
-- `NetworkManager`: transactional last-known-good NVS credentials, always-on Soft AP, non-blocking STA recovery, scanning, RSSI/channel, mDNS, and legacy-subnet overlap detection.
-- `PeerRegistry`: bounded identity, endpoint evidence, telemetry/control health, registration, legacy fallback, and explicit manual recovery for the two robot peers.
-- `TelemetryManager`: sequenced compact JSON telemetry and freshness/system/link fields.
-- `CommunicationManager`: bounded priority HTTP service, peer APIs, control-session guard, Wi-Fi provisioning, and same-origin PIKU control APIs with timeout/activity diagnostics.
-- `WebDashboard` / dashboard assets: the existing self-contained telemetry/provisioning UI plus a separate mobile-first `/cps` command center.
-- `DisplayManager`: local ST7735S UI with cached partial redraws and alarm override.
-- `main.cpp`: cooperative scheduling and module orchestration only.
+- `NodeConfig` centralizes identity, timing, thresholds, networking, and radio constants.
+- `PinConfig` defines the current production GPIO map.
+- `SensorManager` schedules DHT22, filtered MQ-2 raw ADC, and flame acquisition.
+- `SafetyManager` owns the environmental alarm state.
+- `NetworkManager` provides always-on SoftAP, cooperative STA recovery, mDNS, and transactional last-known-good credentials.
+- `PriorityWebServer` bounds synchronous HTTP ownership windows.
+- `PeerRegistry` tracks two fixed logical robot identities and their endpoint evidence and health.
+- `CommunicationManager` owns dashboard/API routes, provisioning, peer operations, and control-session guards.
+- `RadioManager` and `PikuController` provide bounded nRF24 diagnostics and lease-protected PIKU 2.1 commands.
+- `TelemetryManager`, `WebDashboard`, and `DisplayManager` publish local browser/TFT state.
+- `main.cpp` performs cooperative orchestration only.
 
-No motor, drivetrain, navigation, radar, ultrasonic, servo, obstacle-avoidance, or robot movement logic remains.
+No motor, drivetrain, navigation, radar, servo, or ultrasonic behavior is implemented in Node V1 production firmware.
 
-## Scheduling and responsiveness
+## Communication-first scheduling
 
-The main loop remains cooperative and has no multi-second application delay. It services HTTP first, then the active movement lease/refresh and fast safety inputs, offers HTTP a second time, and only then runs state/network/background work. A pass that serviced control skips DHT, generic nRF receive, TFT, and serial work. Generic nRF receive is eligible every 10 ms and remains bounded to four payloads. Active nRF lease expiry/refresh is never deferred. DHT22 reads remain at 2.5 s, fast environmental inputs at 100 ms, telemetry sequencing at 250 ms, and TFT eligibility at 400 ms.
+The verified source order is:
 
-## Networking workflow
+1. bounded HTTP/control service;
+2. active movement lease expiry and required STOP/refresh handling;
+3. fast MQ-2/flame sensing and safety evaluation;
+4. a second bounded HTTP opportunity;
+5. telemetry sequencing and critical Wi-Fi maintenance;
+6. slower DHT sensing, generic nRF receive, TFT, and serial work only when control was not just serviced;
+7. cooperative yield.
 
-1. Power the node.
-2. Connect a phone/laptop to the configured `IUB-IRCPS` SoftAP.
-3. Open `http://192.168.10.1/` for the existing dashboard or `http://192.168.10.1/cps` for the integrated command center.
-4. On **System**, scan networks, select/enter the home SSID and password, then connect.
-5. A candidate stays in RAM while association is attempted. It replaces the stored last-known-good profile only after three stable connected seconds; failure restores the prior profile. Credentials are never returned to the browser.
-6. Soft AP remains active in `WIFI_AP_STA` mode while STA is connecting or connected.
-7. Use `http://<STA-IP>/` or, when mDNS starts successfully, `http://node-v1.local/`.
+The design gives STOP and active movement leases control-critical treatment. `PriorityWebServer` uses bounded parsing/data/close windows; generic background work cannot take ownership of the loop indefinitely. This architecture improves responsiveness without weakening Node V1 environmental sensing or robot-side safety behavior.
 
-**Disconnect** stops STA auto-reconnect until a new connect request or reboot. **Forget** also removes the saved credentials. Unexpected link loss triggers periodic STA recovery while the recovery AP remains available.
+## Wi-Fi architecture
 
-Wi-Fi scan/connect/disconnect/forget and peer endpoint overrides return `CONTROL_ACTIVE` while a Node nRF lease or dashboard-reported direct movement session is active. This prevents provisioning changes during motion. A detected STA overlap with the legacy `192.168.10.0/24` SoftAP network is exposed as a warning; use a different external router/hotspot subnet.
+### SoftAP recovery network
 
-## Dashboard
+- SSID: `IUB-IRCPS`
+- fixed Node V1 address: `192.168.10.1`
+- mode: remains available while STA is disconnected, connecting, or connected
+- dashboard: `http://192.168.10.1/`
+- command center: `http://192.168.10.1/cps`
 
-- **Overview**: concise environment, nRF24 hardware/peer state, alarm, uptime, RSSI, sequence, and dual-wireless path summary.
-- **PIKU 2.1 RF control**: a mobile-first directional hold pad, prominent STOP, throttled 0-100 speed control, and compact peer/heartbeat/command/ACK/movement/lease/TX telemetry on Overview.
-- **Environment**: validity/freshness, thresholds, MQ-2 raw/filtered values, temperature, humidity, and flame.
-- **Communication**: AP/STA details and nRF24 hardware, listener, configuration, counters, peer state, and last-packet metadata.
-- **System**: node memory/build data, AP/STA details, Wi-Fi provisioning, copyable addresses, application-layer metrics, and a 10-sample ping link test.
+The passphrase is held in private configuration and is intentionally not printed here.
 
-The sticky red alarm banner is driven only by server-provided `SafetyManager` state. Browser sound uses Web Audio, requires user activation, and can be muted without hiding visual warnings.
+### STA, routers, and phone hotspots
 
-Stage 4C adds the quick RF test panel, and Stage 4D removes redundant held-direction TX while separating peer reachability from heartbeat freshness. Those frozen foundations are documented in the [Stage 4B sender baseline](docs/STAGE4B_NRF24_REMOTE_CONTROL_SENDER.md) and [Stage 4D cleanup](docs/STAGE4D_RF_CONTROL_LATENCY_PEER_STATUS.md).
+Node V1 can join a home network, lab router, or phone hotspot while retaining the SoftAP. The final baseline session observed STA association to the `realme2pro` phone hotspot and simultaneous dashboard access over SoftAP and the DHCP-assigned STA address. DHCP addresses can change and must not be treated as permanent. The active STA address is exposed by the dashboard.
 
-The final integrated demo view is available at `http://192.168.10.1/cps`. It reads Node V1 locally, refreshes `/api/peers`, and polls each robot directly at the selected registry endpoint. A movement hold freezes endpoint and transport; any change cancels the hold, dispatches STOP on the old path best-effort, and requires a fresh press. Legacy `.21/.22` operation remains the default AP-only fallback, and bounded private-IPv4 manual overrides support recovery. The original `/` dashboard remains registered to its original assets. See [communication-first hardening](docs/NODE_V1_COMMUNICATION_FIRST_HARDENING.md).
+When mDNS starts successfully, `http://node-v1.local/` may be available. Phone and platform mDNS support varies, so the current dashboard-reported IP remains the dependable discovery fallback.
 
-## Alarm thresholds
+### Last-known-good credentials
 
-Centralized defaults in `NodeConfig.h`:
+Submitted credentials are held as a RAM-only candidate while association is attempted. A candidate replaces the stored last-known-good profile only after three stable connected seconds. Authentication, missing-AP, or 20-second candidate timeout failure discards it and restores the previous working profile. Unexpected link loss uses cooperative 15-second recovery attempts while SoftAP remains available. **Disconnect** retains the stored profile but suspends retries for the boot; only explicit **Forget** removes it.
 
-- High gas: filtered MQ-2 raw ADC >= 2500 for 1.5 s; clear <= 2300 for 0.5 s. Disabled during the initial 60 s MQ-2 warm-up.
-- High temperature: valid DHT22 value >= 50.0 C for 1.0 s; clear <= 47.0 C for 0.5 s.
-- Flame: active-low digital detection for 0.1 s; clear for 0.5 s.
+## `/cps` centralized dashboard
 
-These are engineering defaults, not calibrated environmental certification limits. Characterize the installed MQ-2 and environment before safety-critical use.
+Node V1 hosts the main multi-node command center at `/cps`. It is designed to display and control:
 
-## TFT anti-flicker strategy
+- CPS Node V1;
+- PIKU 2.0.1;
+- PIKU 2.1 Rev A Stage 4.
 
-The normal frame is drawn once. Numeric/status regions are cleared with small `fillRect()` calls only when their cached text changes. A full-screen draw occurs only at boot, on entry to an alarm screen, or once when returning from alarm to the normal frame. The display does not call `fillScreen()` on every refresh.
+Normal robot Wi-Fi movement remains direct browser-to-robot HTTP. Node V1 provides the shared system view and manages logical identity, current endpoints, endpoint evidence, telemetry health, control health, selected transport, and communication diagnostics. PIKU 2.1's nRF path is explicitly operator-selected; endpoint or transport changes cancel any hold, dispatch best-effort STOP on the old frozen path, and require a fresh press.
 
-## Build
+The dashboard uses embedded HTML, CSS, and JavaScript only. It has no external web assets or cloud runtime dependency.
 
-Requirements: PlatformIO and the libraries listed in `platformio.ini`.
+## Peer registry and health model
 
-The configured `upload_port` and `monitor_port` are `COM7`, which is specific to the current developer machine. Adjust those port values when building or uploading from another machine; do not change the validated flash, partition, or PSRAM configuration.
+The fixed-size registry contains:
+
+- `PIKU_2_0_1`
+- `PIKU_2_1_REV_A`
+
+For each peer it can track identity, hostname, current IP, endpoint source, registration evidence, manual override, last activity, selected/available transport, and independent telemetry/control results. Fresh dynamic registration uses the connection's TCP source address and expires after 15 seconds without renewal. RFC1918 manual overrides are RAM-only. Legacy `.21`/`.22` fallback remains available in the appropriate SoftAP context.
+
+Telemetry health is `ONLINE`, `STALE`, or `OFFLINE`. Control health is independently `UNKNOWN`, `REACHABLE`, `DEGRADED`, or `UNREACHABLE`. The split is deliberate: stale telemetry does not prove that a control route is unavailable, and recent control success does not make stale telemetry current.
+
+Node-side dynamic registration is implemented. Periodic robot-side registration, logical-identity compatibility, and dynamic-origin CORS changes remain later integration work unless separately validated.
+
+## Robot communication and nRF24 role
+
+The primary path is 2.4 GHz Wi-Fi/HTTP. PIKU control remains direct where applicable, using each robot's own safety and command contracts.
+
+nRF24 is optional, bounded, secondary, and experimental. Current source uses channel 76, 250 kbps, CRC-16, RF retry delay/count 5/3, generic receive eligibility every 10 ms, and at most four packets per generic pass. Background nRF work is deferred after important HTTP control, while the 250 ms movement refresh, 600 ms Node controller lease, and expiry STOP remain control-critical. A recent valid heartbeat or command ACK can prove RF reachability; heartbeat freshness remains a separate diagnostic.
+
+There is no claim of automatic Wi-Fi/nRF failover, completed RF range characterization, or completed three-node packet exchange.
+
+## Environmental sensing and safety philosophy
+
+- DHT22 supplies temperature and humidity.
+- MQ-2 supplies filtered raw ADC values for qualitative/relative gas, smoke, or combustible-risk indication; it does not report calibrated ppm.
+- The active-low flame input supplies digital flame indication.
+- `SafetyManager` is the single server-side source of environmental alarm truth.
+
+Communication remains responsive during normal sensing, but local fast safety acquisition is retained ahead of background work. Movement leases, explicit STOP, endpoint freezing, newer command sequences, and robot-side fail-safes provide layered control protection. This is a prototype research system, not certified industrial, fire, gas, or life-safety equipment.
+
+## APIs
+
+Important routes include:
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/telemetry` | Node environmental, wireless, health, and system telemetry |
+| GET | `/api/ping` | application-layer link check |
+| GET | `/api/peers` | compact peer endpoint/evidence/health inventory |
+| POST | `/api/peers/register` | known-peer dynamic registration |
+| POST | `/api/peers/override` | RAM-only private-IPv4 endpoint override |
+| POST | `/api/peers/override/clear` | clear manual endpoint override |
+| POST | `/api/peers/health` | bounded dashboard telemetry/control observations |
+| POST | `/api/control/session` | direct-control provisioning guard lease |
+| GET | `/api/wifi/scan` | asynchronous network scan |
+| POST | `/api/wifi/connect` | begin candidate STA association |
+| POST | `/api/wifi/disconnect` | disconnect while retaining LKG credentials |
+| POST | `/api/wifi/forget` | clear stored STA credentials |
+| POST | `/api/piku21/drive` | lease-protected nRF direction request |
+| POST | `/api/piku21/stop` | immediate nRF STOP |
+| POST | `/api/piku21/speed` | bounded nRF speed request |
+
+See [docs/API.md](docs/API.md) for the response schema and exact contracts, and [docs/COMMUNICATION_ARCHITECTURE.md](docs/COMMUNICATION_ARCHITECTURE.md) for the link model.
+
+## Physical validation
+
+The Stage 4 coordinator baseline records observed successful ESP32-S3 boot, environmental telemetry, embedded dashboards, the `IUB-IRCPS` SoftAP at `192.168.10.1`, STA association to a real phone hotspot, DHCP addressing, simultaneous AP+STA operation, dashboard access through both paths, stable communication during the session, nRF initialization reporting `READY`, and no abnormal reboot/crash observed during that test.
+
+See [Stage 4 coordinator physical validation](docs/STAGE4_COORDINATOR_PHYSICAL_VALIDATION.md) for the concise evidence boundary.
+
+## Current limitations
+
+- Final PIKU 2.1 registration/dynamic-origin CORS compatibility remains pending.
+- The PIKU 2.0.1 dynamic endpoint compatibility patch remains pending.
+- Final Node V1 + PIKU 2.0.1 + PIKU 2.1 end-to-end physical validation remains pending.
+- A long integrated soak has not yet been completed.
+- Instrumented latency distributions and formal Wi-Fi/nRF range measurements have not been recorded.
+- nRF24 is secondary; no automatic transport failover is implemented.
+- MQ-2 output is qualitative raw/filtered ADC evidence, not ppm.
+
+## Repository structure
+
+```text
+include/                       firmware interfaces, constants, and pin map
+src/                           production firmware and embedded dashboards
+tools/validate_cps_assets.mjs  static dashboard/API/control invariant validator
+docs/                          architecture, API, hardening, and validation records
+docs/bringup/                  historical known-good bring-up evidence; not compiled
+platformio.ini                 ESP32-S3 PlatformIO environment
+FINAL_HARDWARE_VALIDATION.md   preserved earlier physical baseline
+SOFTWARE_EXPLANATION.md        beginner-oriented system guide
+```
+
+Generated `.pio` content, caches, logs, temporary files, editor-local state, and build binaries are excluded. The private configuration needed for the runnable backup remains in the source tree; do not publish or quote its credential values.
+
+## Build instructions
+
+Install PlatformIO, then run:
 
 ```powershell
 pio run -t clean
 pio run
+deno run --allow-read tools/validate_cps_assets.mjs
+git diff --check
 ```
 
-The environment preserves:
+The environment preserves the validated 16 MB flash, `default_16MB.csv` partition, and `qio_opi` PSRAM configuration. `COM7` is a workstation-specific upload/monitor setting; adjust only for the target workstation. Building does not flash hardware.
 
-```ini
-board_upload.flash_size = 16MB
-board_build.flash_size = 16MB
-board_build.partitions = default_16MB.csv
-board_build.arduino.memory_type = qio_opi
-build_flags =
-    -DBOARD_HAS_PSRAM
-```
+## Research roadmap
 
-Upload only after reviewing the build and hardware. The preserved known-good baseline is at `docs/bringup/FINAL_INTEGRATED_HARDWARE_TEST.cpp`; it is documentation and is not compiled.
+The next authorized integration mission is to apply the bounded PIKU compatibility patches, then run the complete three-node test on a shared network. That session should verify periodic registration, dynamic endpoints, bounded CORS, every low-speed movement/STOP path, Wi-Fi/nRF selection without motion transfer, fault recovery, environmental alarms, a long soak, and instrumented communication observations.
 
-See [docs/COMMUNICATION_ARCHITECTURE.md](docs/COMMUNICATION_ARCHITECTURE.md) and [docs/API.md](docs/API.md) for the detailed link model and API contract.
+Until that work is deliberately authorized, this Node V1 coordinator baseline is frozen for the upcoming REACT demonstration.
 
-## Project Developer
+## Author and research role
 
-**Md. Habibur Rahman Habib**<br>
-**Undergraduate Student & Research Assistant**<br>
-Department of Electrical and Electronic Engineering<br>
-School of Engineering, Technology and Sciences<br>
-Independent University, Bangladesh<br>
-Dhaka, Bangladesh
+**Md Habibur Rahman Habib**<br>
+Research Assistant<br>
+First Author and Chief Robotics Engineer
 
-**Project Developer — CPS Node V1**
+CPS Node V1 is part of the Intelligent Robotics and Cyber-Physical Systems research platform.

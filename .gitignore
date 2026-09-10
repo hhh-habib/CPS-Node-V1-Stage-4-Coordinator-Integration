@@ -16,11 +16,17 @@
 *.map
 *.hex
 
+# Language/tool caches
+__pycache__/
+*.py[cod]
+.cache/
+
 # Temporary files
 *.log
 *.tmp
 *.bak
 *.old
+*.out
 tmp/
 temp/
 
