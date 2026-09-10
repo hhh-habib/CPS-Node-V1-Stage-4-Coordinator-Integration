@@ -41,7 +41,7 @@ String TelemetryManager::buildJson(const CommunicationStats& communication) cons
   json += ",\"node_id\":" + jsonString(NodeConfig::NODE_ID);
   json += ",\"node_name\":" + jsonString(NodeConfig::NODE_NAME);
   json += ",\"node_role\":" + jsonString(NodeConfig::NODE_ROLE);
-  json += ",\"capabilities\":{\"environment\":true,\"safety\":true,\"wifi\":true,\"nrf24\":true,\"tft\":true,\"radar\":false}";
+  json += ",\"capabilities\":{\"environment\":true,\"safety\":true,\"wifi\":true,\"nrf24\":true,\"tft\":true,\"radar\":false,\"peer_registry\":true}";
   json += ",\"seq\":" + String(sequence_);
   json += ",\"uptime_ms\":" + String(nowMs);
   json += ",\"frame_age_ms\":" + String(nowMs - frameGeneratedMs_);
@@ -147,10 +147,17 @@ String TelemetryManager::buildJson(const CommunicationStats& communication) cons
   json += ",\"rssi\":" + String(network_.rssi());
   json += ",\"channel\":" + String(network_.channel());
   json += ",\"quality_pct\":" + String(network_.linkQualityPercent());
-  json += ",\"quality\":" + jsonString(network_.linkQualityLabel()) + "}";
+  json += ",\"quality\":" + jsonString(network_.linkQualityLabel());
+  json += ",\"candidate_active\":" + String(network_.candidateActive() ? "true" : "false");
+  json += ",\"lkg_available\":" + String(network_.lastKnownGoodAvailable() ? "true" : "false");
+  json += ",\"reconnect_enabled\":" + String(network_.reconnectEnabled() ? "true" : "false");
+  json += ",\"reconnect_count\":" + String(network_.reconnectCount());
+  json += ",\"last_error\":" + jsonString(network_.lastError()) + "}";
   json += ",\"hostname\":" + jsonString(NodeConfig::HOSTNAME);
   json += ",\"mdns_active\":" + String(network_.mdnsActive() ? "true" : "false");
-  json += ",\"mdns_url\":" + jsonString(network_.mdnsUrl()) + "}";
+  json += ",\"mdns_url\":" + jsonString(network_.mdnsUrl());
+  json += ",\"legacy_subnet_overlap\":" + String(network_.subnetOverlap() ? "true" : "false");
+  json += ",\"subnet_warning\":" + jsonString(network_.subnetOverlap() ? "STA overlaps legacy 192.168.10.0/24; use another router subnet" : "") + "}";
 
   json += ",\"system\":{";
   json += "\"mcu\":" + jsonString(ESP.getChipModel());
@@ -166,6 +173,11 @@ String TelemetryManager::buildJson(const CommunicationStats& communication) cons
   json += ",\"ping_requests\":" + String(communication.pingRequests);
   json += ",\"wifi_requests\":" + String(communication.wifiRequests);
   json += ",\"piku_control_requests\":" + String(communication.pikuControlRequests);
+  json += ",\"peer_requests\":" + String(communication.peerRequests);
+  json += ",\"control_session_requests\":" + String(communication.controlSessionRequests);
+  json += ",\"http_timeout_count\":" + String(communication.httpTimeouts);
+  json += ",\"parser_timeout_count\":" + String(communication.parserTimeouts);
+  json += ",\"last_control_activity_age_ms\":" + ageJson(communication.lastControlActivityMs, nowMs);
   json += ",\"api_errors\":" + String(communication.apiErrors) + "}}";
   return json;
 }

@@ -24,6 +24,7 @@ class RadioManager {
  private:
   RF24 radio_;
   RadioSnapshot snapshot_;
+  uint32_t lastRxPollMs_ = 0;
 
   void recordPacketMetadata(const uint8_t* payload, uint8_t length);
 };

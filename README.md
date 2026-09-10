@@ -4,7 +4,7 @@
 
 This private repository contains the production PlatformIO/Arduino firmware and software-engineering documentation for CPS Node V1. It covers ESP32-S3 environmental acquisition, centralized safety state, AP+STA networking, nRF24 communication readiness, HTTP/JSON telemetry, the embedded browser dashboard, TFT presentation, and supporting architecture documentation.
 
-Firmware 1.2.0 retains the fixed environmental CPS sensing, safety, and dual-wireless endpoint while adding the Stage 4B command sender, Stage 4C quick phone RF test panel, Stage 4D RF scheduling/peer-status cleanup, and an isolated integrated command center at `/cps`. The RF panel uses the existing same-origin command APIs, browser-renewed controller lease, scheduled RF movement refresh, and immediate STOP handling.
+Firmware 1.3.0 retains the fixed environmental CPS sensing, safety, and dual-wireless endpoint while hardening Node V1 as the communication-first Stage 4 coordinator. HTTP is serviced before background sensing/display work through bounded `PriorityWebServer` ownership windows; Wi-Fi candidates are promoted to last-known-good only after stable association; nRF24 remains a low-duty secondary transport; and a two-peer registry now feeds dynamic, movement-safe `/cps` endpoints.
 
 The firmware reports application-layer sequence, freshness, HTTP service/error counts, Wi-Fi RSSI/channel and AP/STA state, plus explicit nRF24 hardware/listener/counter/peer state. It does not claim Wi-Fi BER/SNR or verified nRF24 peer exchange before a second radio is tested.
 
@@ -50,9 +50,10 @@ GPIO 1/2, 7, 16-21, 35-37, and other expansion pins remain free or reserved as d
 - `RadioManager`: fail-safe RF24 initialization on the display-owned SPI bus, bounded receive polling, half-duplex transmit, counters, health, ACK-aware peer reachability, and independent heartbeat freshness.
 - `PikuController`: protocol-compatible movement/SPEED packet construction, nonzero sequence allocation, immediate direction changes, lease-only same-direction renewal, 250 ms movement refresh, 600 ms controller lease, timeout STOP, and command diagnostics.
 - `SafetyManager`: single source of truth for flame, high-gas, and high-temperature alarms.
-- `NetworkManager`: persistent NVS credentials, always-on Soft AP, STA reconnection, scanning, RSSI/channel, and mDNS.
+- `NetworkManager`: transactional last-known-good NVS credentials, always-on Soft AP, non-blocking STA recovery, scanning, RSSI/channel, mDNS, and legacy-subnet overlap detection.
+- `PeerRegistry`: bounded identity, endpoint evidence, telemetry/control health, registration, legacy fallback, and explicit manual recovery for the two robot peers.
 - `TelemetryManager`: sequenced compact JSON telemetry and freshness/system/link fields.
-- `CommunicationManager`: lightweight HTTP telemetry/ping, Wi-Fi provisioning, and same-origin PIKU control APIs with counters and error accounting.
+- `CommunicationManager`: bounded priority HTTP service, peer APIs, control-session guard, Wi-Fi provisioning, and same-origin PIKU control APIs with timeout/activity diagnostics.
 - `WebDashboard` / dashboard assets: the existing self-contained telemetry/provisioning UI plus a separate mobile-first `/cps` command center.
 - `DisplayManager`: local ST7735S UI with cached partial redraws and alarm override.
 - `main.cpp`: cooperative scheduling and module orchestration only.
@@ -61,7 +62,7 @@ No motor, drivetrain, navigation, radar, ultrasonic, servo, obstacle-avoidance, 
 
 ## Scheduling and responsiveness
 
-The main loop remains cooperative and has no multi-second application delay. DHT22 reads occur every 2.5 s, fast environmental inputs every 100 ms, telemetry frames every 250 ms, and TFT updates every 400 ms. Radio receive work is bounded to four payloads per loop pass. A first PIKU direction or direction change is transmitted immediately. Repeated same-direction HTTP requests renew only the 600 ms controller lease; the existing scheduler remains the sole source of 250 ms RF movement refresh packets. Lease expiry sends STOP.
+The main loop remains cooperative and has no multi-second application delay. It services HTTP first, then the active movement lease/refresh and fast safety inputs, offers HTTP a second time, and only then runs state/network/background work. A pass that serviced control skips DHT, generic nRF receive, TFT, and serial work. Generic nRF receive is eligible every 10 ms and remains bounded to four payloads. Active nRF lease expiry/refresh is never deferred. DHT22 reads remain at 2.5 s, fast environmental inputs at 100 ms, telemetry sequencing at 250 ms, and TFT eligibility at 400 ms.
 
 ## Networking workflow
 
@@ -69,11 +70,13 @@ The main loop remains cooperative and has no multi-second application delay. DHT
 2. Connect a phone/laptop to the configured `IUB-IRCPS` SoftAP.
 3. Open `http://192.168.10.1/` for the existing dashboard or `http://192.168.10.1/cps` for the integrated command center.
 4. On **System**, scan networks, select/enter the home SSID and password, then connect.
-5. Credentials are stored in Preferences/NVS under the node-specific namespace and are never returned to the browser.
+5. A candidate stays in RAM while association is attempted. It replaces the stored last-known-good profile only after three stable connected seconds; failure restores the prior profile. Credentials are never returned to the browser.
 6. Soft AP remains active in `WIFI_AP_STA` mode while STA is connecting or connected.
 7. Use `http://<STA-IP>/` or, when mDNS starts successfully, `http://node-v1.local/`.
 
 **Disconnect** stops STA auto-reconnect until a new connect request or reboot. **Forget** also removes the saved credentials. Unexpected link loss triggers periodic STA recovery while the recovery AP remains available.
+
+Wi-Fi scan/connect/disconnect/forget and peer endpoint overrides return `CONTROL_ACTIVE` while a Node nRF lease or dashboard-reported direct movement session is active. This prevents provisioning changes during motion. A detected STA overlap with the legacy `192.168.10.0/24` SoftAP network is exposed as a warning; use a different external router/hotspot subnet.
 
 ## Dashboard
 
@@ -87,7 +90,7 @@ The sticky red alarm banner is driven only by server-provided `SafetyManager` st
 
 Stage 4C adds the quick RF test panel, and Stage 4D removes redundant held-direction TX while separating peer reachability from heartbeat freshness. Those frozen foundations are documented in the [Stage 4B sender baseline](docs/STAGE4B_NRF24_REMOTE_CONTROL_SENDER.md) and [Stage 4D cleanup](docs/STAGE4D_RF_CONTROL_LATENCY_PEER_STATUS.md).
 
-The final integrated demo view is available at `http://192.168.10.1/cps`. It reads Node V1 locally and both robot `/data` endpoints using independent staggered polling, retains last-good values through failures, and derives a conservative shared hazard state. PIKU 2.0.1 remains direct Wi-Fi. PIKU 2.1 defaults to direct Wi-Fi and provides an explicit operator-selected nRF24 fallback through the frozen Node V1 RF APIs; switching links never transfers active movement. The original `/` dashboard remains registered to its original assets. See [Final CPS Command Center](docs/FINAL_CPS_COMMAND_CENTER.md).
+The final integrated demo view is available at `http://192.168.10.1/cps`. It reads Node V1 locally, refreshes `/api/peers`, and polls each robot directly at the selected registry endpoint. A movement hold freezes endpoint and transport; any change cancels the hold, dispatches STOP on the old path best-effort, and requires a fresh press. Legacy `.21/.22` operation remains the default AP-only fallback, and bounded private-IPv4 manual overrides support recovery. The original `/` dashboard remains registered to its original assets. See [communication-first hardening](docs/NODE_V1_COMMUNICATION_FIRST_HARDENING.md).
 
 ## Alarm thresholds
 

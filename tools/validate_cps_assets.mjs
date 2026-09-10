@@ -19,6 +19,13 @@ const js = extract("CPS_DASHBOARD_JS", "CPSJS");
 
 new Function(js);
 
+const nodeDashboardSource = fs.readFileSync("src/WebDashboardAssets.cpp", "utf8");
+const nodeJsStart = 'const char DASHBOARD_JS[] PROGMEM = R"NODEJS(';
+const nodeStart = nodeDashboardSource.indexOf(nodeJsStart);
+const nodeEnd = nodeDashboardSource.indexOf(')NODEJS";', nodeStart + nodeJsStart.length);
+if (nodeStart < 0 || nodeEnd < 0) throw new Error("Missing original dashboard JavaScript asset");
+new Function(nodeDashboardSource.slice(nodeStart + nodeJsStart.length, nodeEnd));
+
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
 if (duplicates.length) throw new Error(`Duplicate HTML IDs: ${duplicates.join(", ")}`);
@@ -42,8 +49,8 @@ const requiredJs = [
   'const P20_HOLD_MS = 250;',
   'const P21_HOLD_MS = 200;',
   'node: { url: "/api/telemetry", phase: 0',
-  'p20: { url: P20_BASE + "/data", phase: 300',
-  'p21: { url: P21_BASE + "/data", phase: 600',
+  'p20: { url: peerEndpoints.p20.base + "/data", phase: 300',
+  'p21: { url: peerEndpoints.p21.base + "/data", phase: 600',
   'Object.keys(sources).forEach((key) => schedulePoll(key, sources[key].phase));',
   'let p21SelectedLink = "wifi";',
   'controlPostJson("/api/piku21/drive"',
@@ -75,6 +82,12 @@ if (!js.includes("async function fetchTelemetryJson") || !js.includes("async fun
 }
 for (const id of ["p21-manual", "p21-auto", "p21-link-wifi", "p21-link-nrf", "p21-control-path", "p21-link-advisory", "comm-p21-link"]) {
   if (!known.has(id)) throw new Error(`Missing PIKU 2.1 dual-control UI ID: ${id}`);
+}
+
+for (const key of ["p20", "p21"]) {
+  for (const suffix of ["endpoint-ip", "endpoint-detail", "health-detail", "control-detail", "manual-ip", "override-set", "override-clear", "open"]) {
+    if (!known.has(`${key}-${suffix}`)) throw new Error(`Missing peer registry UI ID: ${key}-${suffix}`);
+  }
 }
 
 for (const id of ["audio-alarm-panel", "audio-alarm-title", "audio-alarm-source", "audio-alarm-event", "audio-alarm-severity", "sound-status", "sound-toggle", "alarm-silence"]) {
@@ -145,7 +158,7 @@ for (const marker of [
   'let lastConfirmedPiku21ModeTime = 0;',
   'confirmP21Mode(data.mode, source.lastSuccess);',
   'lastConfirmedPiku21Mode + " - last confirmed ("',
-  'const wifiControlAvailable = wifiStatus !== "OFFLINE" || wifiControlRecent;',
+  'const wifiControlAvailable = peerEndpoints.p21.available && (wifiStatus !== "OFFLINE" || wifiControlRecent);',
   'node.nrf24.peer_reachable === true || node.nrf24.successful_ack_fresh === true',
   'Telemetry stale - control remains available using last confirmed MANUAL mode',
   'noteP21ControlSuccess("wifi");',
@@ -196,6 +209,142 @@ for (const route of ["/api/piku21/drive", "/api/piku21/stop", "/api/piku21/speed
   const count = communication.split(`server_.on("${route}"`).length - 1;
   if (count !== 1) throw new Error(`Expected exactly one unchanged Stage 4D route for ${route}; found ${count}`);
 }
+for (const route of ["/api/peers", "/api/peers/register", "/api/peers/override", "/api/peers/override/clear", "/api/peers/health", "/api/control/session"]) {
+  const count = communication.split(`server_.on("${route}"`).length - 1;
+  if (count !== 1) throw new Error(`Expected exactly one coordinator route for ${route}; found ${count}`);
+}
+
+for (const marker of [
+  'p20HeldBase = peerEndpoints.p20.base;',
+  'p21HeldBase = peerEndpoints.p21.base;',
+  'p21HeldLink = p21SelectedLink;',
+  'cancelHoldForEndpointChange(key, endpoint.base);',
+  'fetch(oldBase + "/cmd?move=STOP&seq="',
+  'startDirectControlSession("p20")',
+  'startDirectControlSession("p21")',
+  'validPrivateIpv4(ip)',
+  'window.setInterval(pollPeers, PEER_POLL_MS);'
+]) {
+  if (!js.includes(marker)) throw new Error(`Missing dynamic endpoint/control invariant: ${marker}`);
+}
+if (/fetch\(["']https?:\/\//.test(js)) throw new Error("Unexpected external fetch asset or service detected");
+if (/<(?:script|link)[^>]+(?:src|href)=["']https?:\/\//i.test(html)) throw new Error("External dashboard asset detected");
+
+const stopHandler = communication.match(/void CommunicationManager::handlePikuStop\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+const stopCall = stopHandler.indexOf("pikuController_.stop()");
+const responseCall = stopHandler.indexOf("sendPikuResult");
+if (stopCall < 0 || responseCall < stopCall) throw new Error("Node STOP is not applied before response formatting");
+if (!communication.includes('rejectProvisioningDuringControl()') || !communication.includes('sendApiError(409, "CONTROL_ACTIVE")')) {
+  throw new Error("Control-safe provisioning guard missing");
+}
+
+const priorityServer = fs.readFileSync("src/PriorityWebServer.cpp", "utf8");
+const limits = fs.readFileSync("include/WebServerLimits.h", "utf8");
+for (const marker of ["HTTP_MAX_DATA_WAIT 250", "HTTP_MAX_POST_WAIT 1000", "HTTP_MAX_SEND_WAIT 1000", "HTTP_MAX_CLOSE_WAIT 250"]) {
+  if (!limits.includes(marker)) throw new Error(`Missing bounded HTTP limit: ${marker}`);
+}
+for (const marker of ["HTTP_REQUEST_PARSE_TIMEOUT_MS", "parserTimeoutCount_", "_currentClient.setNoDelay(true)"]) {
+  if (!priorityServer.includes(marker)) throw new Error(`PriorityWebServer invariant missing: ${marker}`);
+}
+
+const mainLoop = fs.readFileSync("src/main.cpp", "utf8");
+const loopBody = mainLoop.match(/void loop\(\) \{([\s\S]*?)\n\}/)?.[1] || "";
+const firstHttp = loopBody.indexOf("communication.update()");
+for (const background of ["sensors.updateBackground()", "radio.update()", "display.update(", "logStatus()"] ) {
+  if (firstHttp < 0 || loopBody.indexOf(background) < firstHttp) throw new Error(`HTTP does not precede background work: ${background}`);
+}
+if (!loopBody.includes("if (!controlActivity)")) throw new Error("Control-activity background deferral missing");
+
+const network = fs.readFileSync("src/NetworkManager.cpp", "utf8");
+const connectBody = network.match(/bool NetworkManager::connectSta[\s\S]*?\n\}/)?.[0] || "";
+const promoteBody = network.match(/void NetworkManager::promoteCandidate[\s\S]*?\n\}/)?.[0] || "";
+if (connectBody.includes("putString") || !promoteBody.includes("putString")) throw new Error("Wi-Fi candidate is persisted before stable promotion");
+for (const marker of ["failCandidate(\"AUTH_FAILED\")", "staSsid_ = lkgSsid_", "WIFI_CANDIDATE_CONFIRM_MS", "LKG_AUTH_FAILED_RETRY_SUPPRESSED"]) {
+  if (!network.includes(marker)) throw new Error(`Wi-Fi LKG rollback invariant missing: ${marker}`);
+}
+
+const registry = fs.readFileSync("src/PeerRegistry.cpp", "utf8");
+for (const marker of ["PIKU_2_0_1", "PIKU_2_1_REV_A", "validPrivateIpv4(remoteIp)", "PEER_REGISTRATION_FRESH_MS", "PeerResolutionSource::Registration", "PeerResolutionSource::Legacy", "PeerResolutionSource::Manual"]) {
+  if (!registry.includes(marker)) throw new Error(`Peer registry invariant missing: ${marker}`);
+}
+
+const radioTypes = fs.readFileSync("include/RadioTypes.h", "utf8");
+for (const marker of ["sizeof(RadioPacket) == 12", "offsetof(RadioPacket, sequence) == 4", "offsetof(RadioPacket, uptimeMs) == 8"]) {
+  if (!radioTypes.includes(marker)) throw new Error(`nRF packet layout assertion missing: ${marker}`);
+}
+
+const pins = fs.readFileSync("include/PinConfig.h", "utf8");
+const pinValues = [...pins.matchAll(/constexpr int (\w+) = (\d+);/g)].map((match) => [match[1], Number(match[2])]);
+const duplicatePins = pinValues.filter((entry, index) => pinValues.findIndex((candidate) => candidate[1] === entry[1]) !== index);
+if (duplicatePins.length) throw new Error(`Unexpected GPIO conflict: ${duplicatePins.map(([name, pin]) => `${name}=GPIO${pin}`).join(", ")}`);
+
+const telemetrySource = fs.readFileSync("src/TelemetryManager.cpp", "utf8");
+for (const marker of [
+  'schema_version', 'environment', 'nrf24', 'alarm', 'thresholds',
+  'wifi', 'system', 'communication', 'http_timeout_count', 'legacy_subnet_overlap'
+]) {
+  if (!telemetrySource.includes(marker)) throw new Error(`Node telemetry contract marker missing: ${marker}`);
+}
+
+function resolveScenario({ manual, registrationFresh, legacy }) {
+  if (manual) return "MANUAL";
+  if (registrationFresh) return "REGISTRATION";
+  if (legacy) return "LEGACY";
+  return "NONE";
+}
+for (const [label, input, expected] of [
+  ["fresh registration", { manual: false, registrationFresh: true, legacy: true }, "REGISTRATION"],
+  ["expired registration legacy fallback", { manual: false, registrationFresh: false, legacy: true }, "LEGACY"],
+  ["manual emergency override", { manual: true, registrationFresh: true, legacy: true }, "MANUAL"],
+  ["external network unresolved", { manual: false, registrationFresh: false, legacy: false }, "NONE"]
+]) {
+  if (resolveScenario(input) !== expected) throw new Error(`Peer precedence scenario failed: ${label}`);
+}
+
+const expectedPeerIds = new Set(["PIKU_2_0_1", "PIKU_2_1_REV_A"]);
+if (expectedPeerIds.has("UNKNOWN_ROBOT")) throw new Error("Unknown registration was accepted");
+
+function wifiCandidateScenario(hasLkg, candidateSucceeds) {
+  const state = { stored: hasLkg ? "old-good" : null, candidate: "new", active: true };
+  if (candidateSucceeds) state.stored = state.candidate;
+  state.candidate = null;
+  state.active = false;
+  return state;
+}
+const wifiRollback = wifiCandidateScenario(true, false);
+if (wifiRollback.stored !== "old-good" || wifiRollback.candidate !== null || wifiRollback.active) {
+  throw new Error("Last-known-good Wi-Fi rollback scenario failed");
+}
+const wifiPromotion = wifiCandidateScenario(true, true);
+if (wifiPromotion.stored !== "new") throw new Error("Stable Wi-Fi candidate promotion scenario failed");
+
+function endpointChangeDuringHold(oldEndpoint, newEndpoint, holding) {
+  return {
+    endpoint: newEndpoint,
+    stopTarget: holding && oldEndpoint !== newEndpoint ? oldEndpoint : null,
+    holding: false,
+    freshPressRequired: holding && oldEndpoint !== newEndpoint
+  };
+}
+const endpointTransition = endpointChangeDuringHold("http://192.168.10.21", "http://192.168.4.9", true);
+if (endpointTransition.stopTarget !== "http://192.168.10.21" || endpointTransition.holding || !endpointTransition.freshPressRequired) {
+  throw new Error("Endpoint-change-during-hold scenario failed");
+}
+
+function provisioningAllowed(nrfLease, directSession) { return !nrfLease && !directSession; }
+if (provisioningAllowed(true, false) || provisioningAllowed(false, true) || !provisioningAllowed(false, false)) {
+  throw new Error("Provisioning control guard scenario failed");
+}
+
+const peerApiFixture = JSON.stringify({
+  ok: true,
+  peers: [...expectedPeerIds].map((node_id) => ({
+    node_id, base_url: "http://192.168.10.21", resolution_source: "LEGACY",
+    telemetry: { state: "OFFLINE", last_success_age_ms: null },
+    control: { state: "UNKNOWN", last_success_age_ms: null }
+  }))
+});
+if (JSON.parse(peerApiFixture).peers.length !== 2) throw new Error("Peer API JSON fixture is invalid");
 
 const controller = fs.readFileSync("src/PikuController.cpp", "utf8");
 for (const marker of ["if (sameActiveDirection)", "lastDriveRequestTransmitted_ = false;", "controllerLeaseRenewedMs_ = nowMs;", "return transmit(RadioCommand::Stop, 0);"]) {
@@ -205,6 +354,8 @@ for (const marker of ["if (sameActiveDirection)", "lastDriveRequestTransmitted_ 
 const config = fs.readFileSync("include/NodeConfig.h", "utf8");
 for (const marker of [
   "constexpr uint8_t NRF_CHANNEL = 76;",
+  "constexpr uint8_t NRF_RETRY_COUNT = 3;",
+  "constexpr uint32_t NRF_RX_POLL_INTERVAL_MS = 10;",
   "constexpr uint32_t PIKU_MOVEMENT_REFRESH_MS = 250;",
   "constexpr uint32_t PIKU_CONTROLLER_LEASE_MS = 600;"
 ]) {

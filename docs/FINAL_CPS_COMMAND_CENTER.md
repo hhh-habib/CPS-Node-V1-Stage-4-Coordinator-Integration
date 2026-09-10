@@ -9,10 +9,10 @@
 | Card | Telemetry | Control |
 |---|---|---|
 | CPS Node V1 | `GET /api/telemetry` (same origin) | None added |
-| PIKU 2.0.1 | `GET http://192.168.10.21/data` | Direct browser `GET http://192.168.10.21/cmd?move=...&seq=...` and `/mode?set=MANUAL|AUTO` |
-| PIKU 2.1 Rev A | `GET http://192.168.10.22/data` | Operator-selected direct `.22` Wi-Fi or same-origin Node V1 nRF24 APIs; mode always direct `.22` |
+| PIKU 2.0.1 | Registry-selected `/data`; legacy `.21` fallback | Direct browser sequenced `/cmd` and `/mode` at the frozen selected endpoint |
+| PIKU 2.1 Rev A | Registry-selected `/data`; legacy `.22` fallback | Operator-selected direct Wi-Fi at the frozen endpoint or same-origin Node V1 nRF24 APIs |
 
-The PIKU Stage 3 integrations already allow read-only `/data` and permitted controls from coordinator origin `http://192.168.10.1`. No PIKU-side change is made here. PIKU 2.0.1 has no speed endpoint, so the command center does not present an unsupported speed control.
+The PIKU Stage 3 integrations already allow legacy coordinator-origin traffic. No PIKU-side change is made here. PIKU 2.0.1 has no speed endpoint, so the command center does not present an unsupported speed control. Arbitrary shared-router origins still require robot-side CORS/registration compatibility work.
 
 ## Scheduling and fault isolation
 
@@ -26,7 +26,7 @@ PIKU 2.0.1 directions use its existing monotonically sequenced `/cmd` contract. 
 
 PIKU 2.1 defaults to direct Wi-Fi. In Wi-Fi mode, directions use increasing nonzero `.22` command sequences and a bounded newest-only 250 ms refresh. In nRF24 mode, directions use Node V1 immediately and renew the browser/controller lease every 200 ms; Stage 4D leaves the Node scheduler as the sole source of 250 ms movement RF refresh packets. Speed input is throttled to 150 ms and uses `.22/speed` or Node V1 `/api/piku21/speed` according to the selected link; speed never starts movement.
 
-Changing PIKU 2.1 link or mode invalidates the old movement generation, clears timers and pending work, dispatches STOP on the old/current transport, and never transfers movement. Mode then uses `.22/mode` and remains unconfirmed until telemetry changes. Direction controls require current `ONLINE` plus `MANUAL` telemetry; STOP remains available. The audited PIKU mode transition stops motors, and its mode-command counter clears an AUTO operator-stop latch after the pre-mode STOP.
+Changing PIKU 2.1 link, mode, or resolved endpoint invalidates the old movement generation, clears timers and pending work, dispatches STOP on the old/current frozen transport, and never transfers movement. Mode then uses the selected Wi-Fi endpoint and remains unconfirmed until telemetry changes. A recent control success remains distinct from briefly stale telemetry, but no health display bypasses the confirmed-MANUAL requirement or robot failsafe. STOP remains available.
 
 Telemetry and controls have separate request functions and never share controllers, signals, timeout handles, in-flight flags, or queues. Every control attempt owns a new controller, so an aborted request cannot poison a later press. Pointer capture prevents small captured pointer excursions from generating false STOP; release, cancellation, explicit STOP, visibility loss, and page hide clear movement state before the appropriate transport STOP.
 

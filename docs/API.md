@@ -15,7 +15,7 @@ Base URL is the currently used node address: normally the SoftAP address, the ST
 
 All dashboard asset routes return `Cache-Control: no-store, no-cache, must-revalidate` so older embedded assets cannot survive a firmware update in browser cache. The existing `/` route and its three original assets are unchanged by `/cps`.
 
-`/cps` independently polls `/api/telemetry`, `http://192.168.10.21/data`, and `http://192.168.10.22/data` at nominal 1000 ms intervals with initial phases of 0/300/600 ms. Active movement changes the target interval to 1500 ms. Every source has an independent in-flight guard, 1800 ms short-lived AbortController, last-good timestamp, and error state. Robot CORS remains provided by the existing coordinator-origin integrations.
+`/cps` independently polls `/api/telemetry` and each registry-selected robot `/data` endpoint at nominal 1000 ms intervals with initial phases of 0/300/600 ms. Legacy `.21/.22` endpoints remain the AP-only fallback. Active movement changes the target interval to 1500 ms. Every source has an independent in-flight guard, 1800 ms short-lived AbortController, last-good timestamp, endpoint-generation check, and error state.
 
 PIKU 2.0.1 controls use direct `GET /cmd?move=<direction>&seq=<n>` and `GET /mode?set=MANUAL|AUTO`. PIKU 2.1 direct Wi-Fi uses the same sequenced `/cmd` contract, `GET /speed?set=<0..100>`, and direct `/mode`; its alternate nRF24 path uses the Node V1 POST APIs below. The operator selects the PIKU 2.1 movement transport explicitly; there is no automatic failover.
 
@@ -74,11 +74,11 @@ Top-level fields:
 
 ### Wi-Fi, system and HTTP
 
-`wifi` preserves AP SSID/IP/client count, STA configuration/connection/status/SSID/IP/RSSI/channel/quality, hostname and mDNS state. Saved passwords are never returned.
+`wifi` preserves AP SSID/IP/client count, STA configuration/connection/status/SSID/IP/RSSI/channel/quality, hostname and mDNS state. STA diagnostics add `candidate_active`, `lkg_available`, `reconnect_enabled`, `reconnect_count`, and `last_error`. Top-level Wi-Fi fields add `legacy_subnet_overlap` and `subnet_warning`. Saved passwords are never returned.
 
 `system` reports MCU, firmware, build, free heap, free PSRAM and flash bytes.
 
-`communication` reports `telemetry_hz`, `frames_served`, `ping_requests`, `wifi_requests`, `piku_control_requests`, and `api_errors`. The removed radar command queue and its acknowledgement metrics are not retained.
+`communication` reports the prior counters plus `peer_requests`, `control_session_requests`, `http_timeout_count`, `parser_timeout_count`, and `last_control_activity_age_ms`.
 
 ## Ping / link test
 
@@ -89,11 +89,26 @@ Returns `ok`, node uptime and telemetry sequence. The dashboard runs 10 sequenti
 ## Wi-Fi control
 
 - `GET /api/wifi/scan`: starts or polls an asynchronous scan and returns SSID, RSSI, channel and security presence. It never returns passwords.
-- `POST /api/wifi/connect`: accepts required `ssid` and optional `password`, stores valid credentials in NVS and begins association.
+- `POST /api/wifi/connect`: accepts required `ssid` and optional `password`, begins a RAM-only candidate association, and returns `202` with `persisted:false`. NVS is updated only after stable success.
 - `POST /api/wifi/disconnect`: disconnects STA and suspends reconnect for the boot while retaining credentials.
 - `POST /api/wifi/forget`: disconnects STA, clears stored credentials and leaves SoftAP active.
 
 The former `POST /api/command` radar endpoint is removed.
+
+All four provisioning operations return HTTP 409 `{"ok":false,"error":"CONTROL_ACTIVE"}` while an nRF movement lease or fresh direct-control session is active.
+
+## Peer registry and control-session API
+
+| Method | Route | Form fields | Result |
+|---|---|---|---|
+| GET | `/api/peers` | none | Compact two-peer endpoint/evidence, telemetry health, control health, transport, legacy address, and resolver state. |
+| POST | `/api/peers/register` | `node_id`, optional `schema_version`, `capabilities`, `uptime_ms` | Registers only a known peer. The TCP remote address, not a claimed body IP, is authoritative. |
+| POST | `/api/peers/override` | `node_id`, `ip` | Applies a RAM-only RFC1918 IPv4 emergency override; rejected during control. |
+| POST | `/api/peers/override/clear` | `node_id` | Clears the override and returns to automatic resolution; rejected during control. |
+| POST | `/api/peers/health` | `node_id`, `kind=telemetry|control`, `ok`, optional `rtt_ms`, `error`, `command`, `sequence`, `transport=wifi|nrf` | Accepts bounded same-origin dashboard observations. |
+| POST | `/api/control/session` | `node_id`, `active=0|1` | Maintains a 2500 ms direct-control guard lease used only to protect provisioning. |
+
+Known IDs are `PIKU_2_0_1` and `PIKU_2_1_REV_A`. Registration evidence expires after 15 s without renewal. Automatic selection is fresh registration, then bounded background discovery/cache when safely implemented, then legacy while STA is absent or the legacy SoftAP has a client. In this build mDNS peer lookup and cached-IP validation are explicitly disabled because available synchronous calls cannot satisfy the coordinator latency boundary and current robot `/ping` identity is insufficient. An explicit manual override intentionally bypasses automatic selection until cleared.
 
 ## PIKU 2.1 control
 

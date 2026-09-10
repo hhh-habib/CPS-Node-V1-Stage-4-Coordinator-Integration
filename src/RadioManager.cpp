@@ -71,6 +71,10 @@ bool RadioManager::begin() {
 
 void RadioManager::update() {
   if (!snapshot_.initialized) return;
+  const uint32_t nowMs = millis();
+  if (lastRxPollMs_ != 0 &&
+      nowMs - lastRxPollMs_ < NodeConfig::NRF_RX_POLL_INTERVAL_MS) return;
+  lastRxPollMs_ = nowMs;
 
   uint8_t pipe = 0;
   uint8_t packetsProcessed = 0;

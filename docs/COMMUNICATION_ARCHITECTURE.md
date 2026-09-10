@@ -45,11 +45,12 @@ The ST7735S and nRF24 share one ESP32 hardware SPI object:
 
 - `SensorManager` owns environmental samples and validity/freshness timestamps.
 - `SafetyManager` alone converts environmental sensor truth into alarm causes.
-- `NetworkManager` owns Wi-Fi credentials and AP/STA connection state.
+- `NetworkManager` owns the saved last-known-good profile, RAM-only candidate, AP/STA connection state, and rollback/reconnect policy.
+- `PeerRegistry` owns the fixed two-peer identity table, selected endpoints/evidence, and separate telemetry/control health.
 - `RadioManager` owns RF24 hardware configuration, receive polling, bounded half-duplex transmit, counters, ACK-aware peer reachability, heartbeat-only freshness, and last-packet metadata.
 - `PikuController` owns command construction, command sequence allocation, first/change immediate TX, same-direction lease-only renewal, active movement refresh, controller lease expiry, timeout STOP, and command diagnostics.
 - `TelemetryManager` produces the sequenced JSON representation.
-- `CommunicationManager` owns the HTTP server, service counters, Wi-Fi provisioning routes, and PIKU control routes.
+- `CommunicationManager` owns `PriorityWebServer`, HTTP activity/timeout counters, peer/session APIs, guarded Wi-Fi provisioning, and PIKU control routes.
 - Browser JavaScript renders node truth and never duplicates alarm thresholds.
 
 ## Failure isolation
@@ -66,7 +67,7 @@ A failed RF24 `begin()` performs one diagnostic report and returns. There is no 
 | PA level | LOW |
 | Auto acknowledgement | Enabled |
 | CRC | 16 bit |
-| Retry delay/count | 5 / 8 |
+| Retry delay/count | 5 / 3 |
 | Node receive address | `NV101` (5 bytes) |
 | PIKU address | `P21RA` (5 bytes) |
 
@@ -76,7 +77,9 @@ Every non-STOP TX, including movement refresh and SPEED, receives a new nonzero 
 
 ## HTTP and Wi-Fi topology
 
-The ESP32 remains in `WIFI_AP_STA`. A failed STA association does not remove the local SoftAP path. Saved STA credentials remain in NVS and are never returned by the API. The retained local HTTP routes are dashboard HTML/CSS/JS, telemetry, ping, and Wi-Fi scan/connect/disconnect/forget. Stage 4B adds same-origin POST routes for PIKU drive, STOP, and SPEED. The radar command endpoint remains removed. The separate `/cps` browser application reads Node V1 locally and both robots directly over the central Wi-Fi network. PIKU 2.0.1 commands always go directly to `.21`. PIKU 2.1 MANUAL movement uses either direct `.22` Wi-Fi or Node V1's same-origin nRF24 endpoints, chosen explicitly by the operator; mode selection always goes directly to `.22`.
+The ESP32 remains in `WIFI_AP_STA`. A failed candidate association does not remove the local SoftAP or overwrite NVS. Candidates are saved only after a three-second stable connection; failure restores the previous last-known-good profile. The separate `/cps` browser application obtains robot endpoints from `/api/peers` but keeps normal Wi-Fi telemetry/control browser-to-robot. Legacy `.21/.22` endpoints remain available in AP-only operation. Each movement hold freezes its endpoint and, for PIKU 2.1, transport. No active movement is transferred automatically between paths.
+
+`PriorityWebServer` retains Arduino `WebServer` routing while limiting initial/request ownership to 250 ms, POST/send to 1000 ms, and close to 250 ms. The cooperative loop calls it first and again after the active lease and fast safety inputs. Control activity suppresses only background DHT, generic RF RX, display, and serial work for that pass.
 
 ## Timing
 
@@ -92,7 +95,7 @@ The ESP32 remains in `WIFI_AP_STA`. A failed STA association does not remove the
 | Fast environmental inputs | 100 ms |
 | DHT22 read | 2500 ms |
 | TFT update eligibility | 400 ms |
-| Radio receive polling | Cooperative main loop |
+| Radio receive polling | 10 ms eligibility, maximum four packets/pass |
 | PIKU held-movement refresh | 250 ms |
 | Node controller lease | 600 ms |
 

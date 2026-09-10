@@ -161,8 +161,24 @@ const char CPS_DASHBOARD_HTML[] PROGMEM = R"CPSHTML(<!doctype html>
       <div class="section-heading"><div><p class="eyebrow">ARCHITECTURE</p><h2 id="comm-title">Communication Summary</h2></div></div>
       <div class="network-map">
         <div><span>IUB-IRCPS Wi-Fi</span><strong>CPS Node V1</strong><code>192.168.10.1</code><b id="comm-node">OFFLINE</b></div>
-        <div><span>IUB-IRCPS Wi-Fi</span><strong>PIKU 2.0.1</strong><code>192.168.10.21</code><b id="comm-p20">OFFLINE</b></div>
-        <div><span>IUB-IRCPS Wi-Fi</span><strong>PIKU 2.1 Rev A</strong><code>192.168.10.22</code><b id="comm-p21">OFFLINE</b></div>
+        <div><span>IUB-IRCPS Wi-Fi</span><strong>PIKU 2.0.1</strong><code id="p20-endpoint-ip">192.168.10.21</code><b id="comm-p20">OFFLINE</b></div>
+        <div><span>IUB-IRCPS Wi-Fi</span><strong>PIKU 2.1 Rev A</strong><code id="p21-endpoint-ip">192.168.10.22</code><b id="comm-p21">OFFLINE</b></div>
+      </div>
+      <div class="peer-diagnostics">
+        <div class="peer-detail">
+          <strong>PIKU 2.0.1 COMMUNICATION</strong>
+          <span id="p20-endpoint-detail">Wi-Fi 192.168.10.21 | LEGACY</span>
+          <span id="p20-health-detail">Telemetry OFFLINE | Control UNKNOWN</span>
+          <span id="p20-control-detail">Transport Wi-Fi | RTT -- | Error --</span>
+          <div class="endpoint-tools"><input id="p20-manual-ip" maxlength="15" inputmode="decimal" placeholder="Private IPv4"><button id="p20-override-set" type="button">SET IP</button><button id="p20-override-clear" type="button">CLEAR</button></div>
+        </div>
+        <div class="peer-detail">
+          <strong>PIKU 2.1 COMMUNICATION</strong>
+          <span id="p21-endpoint-detail">Wi-Fi 192.168.10.22 | LEGACY</span>
+          <span id="p21-health-detail">Telemetry OFFLINE | Control UNKNOWN</span>
+          <span id="p21-control-detail">Transport Wi-Fi | nRF unknown | RTT -- | Error --</span>
+          <div class="endpoint-tools"><input id="p21-manual-ip" maxlength="15" inputmode="decimal" placeholder="Private IPv4"><button id="p21-override-set" type="button">SET IP</button><button id="p21-override-clear" type="button">CLEAR</button></div>
+        </div>
       </div>
       <div class="rf-summary">
         <strong>nRF24: Node V1 &harr; PIKU 2.1</strong>
@@ -171,8 +187,8 @@ const char CPS_DASHBOARD_HTML[] PROGMEM = R"CPSHTML(<!doctype html>
       </div>
       <nav class="fallback" aria-label="Standalone dashboard links">
         <a href="http://192.168.10.1/" target="_blank" rel="noopener">OPEN NODE V1</a>
-        <a href="http://192.168.10.21/" target="_blank" rel="noopener">OPEN PIKU 2.0.1</a>
-        <a href="http://192.168.10.22/" target="_blank" rel="noopener">OPEN PIKU 2.1</a>
+        <a id="p20-open" href="http://192.168.10.21/" target="_blank" rel="noopener">OPEN PIKU 2.0.1</a>
+        <a id="p21-open" href="http://192.168.10.22/" target="_blank" rel="noopener">OPEN PIKU 2.1</a>
       </nav>
     </section>
   </main>
@@ -269,6 +285,12 @@ input[type=range]:disabled { opacity: .4; }
 .network-map > div { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: .25rem .5rem; align-items: center; padding: .55rem .6rem; border-radius: 8px; background: var(--panel-2); }
 .network-map span, .network-map code { color: var(--muted); font-size: .69rem; }
 .network-map b { grid-column: 1 / -1; color: var(--muted); font-size: .67rem; }
+.peer-diagnostics { display: grid; gap: .55rem; margin-top: .6rem; }
+.peer-detail { display: grid; gap: .25rem; padding: .65rem; border: 1px solid var(--line); border-radius: 8px; background: rgba(8,17,31,.5); }
+.peer-detail span { color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
+.endpoint-tools { display: grid; grid-template-columns: minmax(7.5rem,1fr) auto auto; gap: .35rem; margin-top: .25rem; }
+.endpoint-tools input, .endpoint-tools button { min-height: 2.2rem; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); padding: .4rem .5rem; }
+.endpoint-tools button { color: var(--accent); font-size: .68rem; font-weight: 800; }
 .rf-summary { display: grid; gap: .2rem; margin-top: .55rem; padding: .65rem; border: 1px solid var(--line); border-radius: 8px; }
 .rf-summary span { color: var(--muted); font-size: .75rem; }
 .fallback { display: grid; grid-template-columns: 1fr; gap: .4rem; margin-top: .7rem; }
@@ -279,6 +301,7 @@ input[type=range]:disabled { opacity: .4; }
   .fallback { grid-template-columns: repeat(3,1fr); }
   .network-map { grid-template-columns: repeat(3,1fr); }
   .network-map > div { grid-template-columns: 1fr; }
+  .peer-diagnostics { grid-template-columns: repeat(2,1fr); }
 }
 @media (min-width: 1050px) {
   .node-grid { grid-template-columns: repeat(3,minmax(0,1fr)); align-items: start; }
@@ -303,15 +326,23 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   const P20_HOLD_MS = 250;
   const P21_HOLD_MS = 200;
   const SPEED_THROTTLE_MS = 150;
-  const P20_BASE = "http://192.168.10.21";
-  const P21_BASE = "http://192.168.10.22";
+  const P20_LEGACY_BASE = "http://192.168.10.21";
+  const P21_LEGACY_BASE = "http://192.168.10.22";
+  const PEER_POLL_MS = 5000;
+  const PEER_TIMEOUT_MS = 1200;
+  const peerEndpoints = {
+    p20: { nodeId: "PIKU_2_0_1", base: P20_LEGACY_BASE, source: "LEGACY", available: true, registry: null },
+    p21: { nodeId: "PIKU_2_1_REV_A", base: P21_LEGACY_BASE, source: "LEGACY", available: true, registry: null }
+  };
   const $ = (id) => document.getElementById(id);
 
   const sources = {
     node: { url: "/api/telemetry", phase: 0, lastGood: null, lastSuccess: 0, inFlight: false, timer: 0, error: "" },
-    p20: { url: P20_BASE + "/data", phase: 300, lastGood: null, lastSuccess: 0, inFlight: false, timer: 0, error: "" },
-    p21: { url: P21_BASE + "/data", phase: 600, lastGood: null, lastSuccess: 0, inFlight: false, timer: 0, error: "" }
+    p20: { url: peerEndpoints.p20.base + "/data", phase: 300, lastGood: null, lastSuccess: 0, inFlight: false, timer: 0, error: "" },
+    p21: { url: peerEndpoints.p21.base + "/data", phase: 600, lastGood: null, lastSuccess: 0, inFlight: false, timer: 0, error: "" }
   };
+  let peerPollInFlight = false;
+  const healthReportAt = { p20: { telemetry: 0, control: 0 }, p21: { telemetry: 0, control: 0 } };
 
   function text(id, value) {
     const target = $(id);
@@ -363,13 +394,23 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   async function pollOne(key) {
     const source = sources[key];
     if (source.inFlight) return;
+    if (key !== "node" && !peerEndpoints[key].available) {
+      source.error = "endpoint unresolved";
+      renderSource(key);
+      renderSystemState();
+      schedulePoll(key, telemetryInterval());
+      return;
+    }
     const started = Date.now();
+    const requestUrl = source.url;
     source.inFlight = true;
     try {
-      const data = await fetchTelemetryJson(source.url);
+      const data = await fetchTelemetryJson(requestUrl);
+      if (source.url !== requestUrl) return;
       source.lastGood = data;
       source.lastSuccess = Date.now();
       source.error = "";
+      if (key === "p20" || key === "p21") reportPeerHealth(key, "telemetry", true);
       if (key === "p20") syncP20Sequence(data.commandSequence);
       if (key === "p21") {
         syncP21Sequence(data.commandSequence);
@@ -377,7 +418,9 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
       }
       renderSource(key);
     } catch (error) {
+      if (source.url !== requestUrl) return;
       source.error = error && error.name === "AbortError" ? "telemetry timed out" : (error.message || "request failed");
+      if (key === "p20" || key === "p21") reportPeerHealth(key, "telemetry", false, { error: source.error });
       renderSource(key);
     } finally {
       source.inFlight = false;
@@ -751,6 +794,8 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     else if (statuses.some((status) => status !== "ONLINE")) global = "DEGRADED";
     setBadge("global-status", global);
     text("global-summary", hazards.length ? hazards.length + " reported hazard" + (hazards.length === 1 ? "" : "s") : (global === "NORMAL" ? "All nodes reporting, no active hazard" : "No active hazard; node telemetry degraded"));
+    renderPeerDiagnostics("p20");
+    renderPeerDiagnostics("p21");
   }
 
   function controlError(error) {
@@ -760,10 +805,11 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   async function controlGet(base, path) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONTROL_TIMEOUT_MS);
+    const started = performance.now();
     try {
       const response = await fetch(base + path, { method: "GET", signal: controller.signal, cache: "no-store" });
       if (!response.ok) throw new Error("HTTP " + response.status);
-      return true;
+      return { rtt: performance.now() - started };
     } finally {
       clearTimeout(timer);
     }
@@ -790,9 +836,165 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     }
   }
 
+  const directSessionTimers = { p20: 0, p21: 0 };
+
+  function startDirectControlSession(key) {
+    const renew = () => controlPostJson("/api/control/session", {
+      node_id: peerEndpoints[key].nodeId, active: "1"
+    }).catch(() => {});
+    renew();
+    if (directSessionTimers[key]) clearInterval(directSessionTimers[key]);
+    directSessionTimers[key] = window.setInterval(renew, 1000);
+  }
+
+  function endDirectControlSession(key) {
+    if (directSessionTimers[key]) clearInterval(directSessionTimers[key]);
+    directSessionTimers[key] = 0;
+    return controlPostJson("/api/control/session", {
+      node_id: peerEndpoints[key].nodeId, active: "0"
+    }).catch(() => null);
+  }
+
+  function reportPeerHealth(key, kind, ok, detail = {}) {
+    const now = Date.now();
+    if (now - healthReportAt[key][kind] < 3000) return;
+    healthReportAt[key][kind] = now;
+    const error = String(detail.error || "").slice(0, 39);
+    controlPostJson("/api/peers/health", {
+      node_id: peerEndpoints[key].nodeId,
+      kind,
+      ok: ok ? "true" : "false",
+      rtt_ms: String(Math.max(0, Math.round(detail.rtt || 0))),
+      error,
+      command: String(detail.command || "").slice(0, 15),
+      sequence: String(Math.max(0, Math.round(detail.sequence || 0))),
+      transport: detail.transport === "nrf" ? "nrf" : "wifi"
+    }).catch(() => {});
+  }
+
+  function renderPeerDiagnostics(key) {
+    const endpoint = peerEndpoints[key];
+    const peer = endpoint.registry;
+    const telemetry = statusFor(sources[key]);
+    const control = peer && peer.control ? peer.control : {};
+    const transport = key === "p21" ? p21SelectedLink : "wifi";
+    const ip = endpoint.base.replace(/^https?:\/\//, "");
+    text(key + "-endpoint-ip", endpoint.available ? ip : "UNRESOLVED");
+    text(key + "-endpoint-detail", endpoint.available ? "Wi-Fi " + ip + " | " + endpoint.source : "Wi-Fi endpoint unresolved | " + endpoint.source);
+    text(key + "-health-detail", "Telemetry " + telemetry + " | Control " + (control.state || "UNKNOWN"));
+    const nrf = key === "p21" ? " | nRF " + (p21RfReachable() ? "available" : "unavailable") : "";
+    text(key + "-control-detail", "Transport " + transport.toUpperCase() + nrf + " | RTT " +
+      (Number.isFinite(control.rtt_ms) ? control.rtt_ms + " ms" : "--") + " | Error " + (control.last_error || "--"));
+    const open = $(key + "-open");
+    if (open && open.href !== endpoint.base + "/") open.href = endpoint.base + "/";
+  }
+
+  function cancelHoldForEndpointChange(key, oldBase) {
+    if (key === "p20" && p20HeldDirection) {
+      const sequence = p20SequenceReady ? nextP20Sequence() : 1;
+      p20Generation += 1;
+      clearP20MotionState();
+      endDirectControlSession("p20");
+      try { fetch(oldBase + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
+      controlMessage("p20", "Endpoint changed: old path STOP sent; fresh press required", true);
+    }
+    if (key === "p21" && p21HeldDirection) {
+      const oldLink = p21HeldLink || p21SelectedLink;
+      const sequence = p21SequenceReady ? nextP21Sequence() : 1;
+      p21Generation += 1;
+      clearP21MotionState();
+      if (oldLink === "wifi") {
+        endDirectControlSession("p21");
+        try { fetch(oldBase + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
+      } else {
+        const body = new URLSearchParams();
+        if (navigator.sendBeacon) navigator.sendBeacon("/api/piku21/stop", body);
+        else { try { fetch("/api/piku21/stop", { method: "POST", body, keepalive: true }); } catch (_) {} }
+      }
+      controlMessage("p21", "Endpoint changed: old path STOP sent; fresh press required", true);
+    }
+  }
+
+  function applyPeerEndpoint(key, peer) {
+    if (!peer || peer.node_id !== peerEndpoints[key].nodeId) return;
+    const endpoint = peerEndpoints[key];
+    if (!peer.available) {
+      if (endpoint.available) cancelHoldForEndpointChange(key, endpoint.base);
+      endpoint.available = false;
+      endpoint.source = peer.resolution_source || "NONE";
+      endpoint.registry = peer;
+      sources[key].lastSuccess = 0;
+      sources[key].error = "endpoint unresolved";
+      renderPeerDiagnostics(key);
+      return;
+    }
+    if (typeof peer.base_url !== "string" || !/^http:\/\/\d{1,3}(?:\.\d{1,3}){3}$/.test(peer.base_url)) return;
+    const changed = endpoint.base !== peer.base_url;
+    if (changed) cancelHoldForEndpointChange(key, endpoint.base);
+    endpoint.base = peer.base_url;
+    endpoint.source = peer.resolution_source || "NONE";
+    endpoint.available = true;
+    endpoint.registry = peer;
+    sources[key].url = endpoint.base + "/data";
+    renderPeerDiagnostics(key);
+  }
+
+  async function pollPeers() {
+    if (peerPollInFlight) return;
+    peerPollInFlight = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PEER_TIMEOUT_MS);
+    try {
+      const response = await fetch("/api/peers", { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const body = await response.json();
+      if (!body || !Array.isArray(body.peers)) throw new Error("Malformed peer registry");
+      for (const peer of body.peers) {
+        if (peer.node_id === peerEndpoints.p20.nodeId) applyPeerEndpoint("p20", peer);
+        if (peer.node_id === peerEndpoints.p21.nodeId) applyPeerEndpoint("p21", peer);
+      }
+    } catch (_) {
+      renderPeerDiagnostics("p20");
+      renderPeerDiagnostics("p21");
+    } finally {
+      clearTimeout(timer);
+      peerPollInFlight = false;
+    }
+  }
+
+  function validPrivateIpv4(textValue) {
+    const parts = String(textValue).trim().split(".");
+    if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return false;
+    const octets = parts.map(Number);
+    return octets[0] === 10 || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+      (octets[0] === 192 && octets[1] === 168);
+  }
+
+  async function changeManualEndpoint(key, clear) {
+    const input = $(key + "-manual-ip");
+    const ip = input ? input.value.trim() : "";
+    if (!clear && !validPrivateIpv4(ip)) {
+      controlMessage(key, "Manual endpoint rejected: enter a private IPv4 address", true);
+      return;
+    }
+    if (key === "p20" && p20HeldDirection) await stopP20("STOP before endpoint change");
+    if (key === "p21" && p21HeldDirection) await stopP21("STOP before endpoint change");
+    await endDirectControlSession(key);
+    try {
+      await controlPostJson(clear ? "/api/peers/override/clear" : "/api/peers/override", {
+        node_id: peerEndpoints[key].nodeId, ip
+      });
+      controlMessage(key, clear ? "Manual endpoint cleared" : "Manual endpoint accepted", false);
+      await pollPeers();
+    } catch (error) {
+      controlMessage(key, "Endpoint change " + controlError(error), true);
+    }
+  }
+
   let p20Sequence = 0;
   let p20SequenceReady = false;
   let p20HeldDirection = "";
+  let p20HeldBase = "";
   let p20ActivePointer = null;
   let p20HoldTimer = 0;
   let p20Generation = 0;
@@ -811,12 +1013,23 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   }
 
   function nextP20Sequence() { p20Sequence += 1; return p20Sequence; }
-  function p20Request(path) { return controlGet(P20_BASE, path); }
+  async function p20Request(path, base = p20HeldBase || peerEndpoints.p20.base) {
+    const command = path.includes("move=") ? new URLSearchParams(path.split("?")[1] || "").get("move") || "" : path.includes("mode") ? "MODE" : "";
+    const sequence = Number(new URLSearchParams(path.split("?")[1] || "").get("seq") || 0);
+    try {
+      const result = await controlGet(base, path);
+      reportPeerHealth("p20", "control", true, { rtt: result.rtt, command, sequence, transport: "wifi" });
+      return result;
+    } catch (error) {
+      reportPeerHealth("p20", "control", false, { error: controlError(error), command, sequence, transport: "wifi" });
+      throw error;
+    }
+  }
 
   function updateP20ControlAvailability() {
     const telemetryStatus = statusFor(sources.p20);
     const liveManual = telemetryStatus === "ONLINE" && sources.p20.lastGood && sources.p20.lastGood.mode === "MANUAL";
-    document.querySelectorAll("[data-p20-move]").forEach((button) => { button.disabled = !p20SequenceReady || !liveManual || p20Transitioning; });
+    document.querySelectorAll("[data-p20-move]").forEach((button) => { button.disabled = !peerEndpoints.p20.available || !p20SequenceReady || !liveManual || p20Transitioning; });
     $("p20-manual").disabled = p20Transitioning;
     $("p20-auto").disabled = p20Transitioning;
     if (telemetryStatus !== "ONLINE" && p20HeldDirection && !p20Transitioning) stopP20("Safety STOP: telemetry is no longer live");
@@ -854,6 +1067,8 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     p20Generation += 1;
     p20ActivePointer = event.pointerId === undefined ? "keyboard" : event.pointerId;
     p20HeldDirection = direction;
+    p20HeldBase = peerEndpoints.p20.base;
+    startDirectControlSession("p20");
     button.classList.add("held");
     if (event.pointerId !== undefined) { try { button.setPointerCapture(event.pointerId); } catch (_) {} }
     issueP20Move(direction, p20Generation);
@@ -864,6 +1079,7 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     if (p20HoldTimer) clearInterval(p20HoldTimer);
     p20HoldTimer = 0;
     p20HeldDirection = "";
+    p20HeldBase = "";
     p20ActivePointer = null;
     p20PendingMove = null;
     p20MoveRequestToken = 0;
@@ -871,15 +1087,17 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   }
 
   function stopP20(reason = "STOP sent directly to .21") {
+    const stopBase = p20HeldBase || peerEndpoints.p20.base;
     p20Generation += 1;
     clearP20MotionState();
     flashStop("p20-stop");
     controlMessage("p20", "STOP requested immediately", false);
     const stopGeneration = p20Generation;
     const sequence = p20SequenceReady ? nextP20Sequence() : 1;
-    return p20Request("/cmd?move=STOP&seq=" + sequence)
+    return p20Request("/cmd?move=STOP&seq=" + sequence, stopBase)
       .then(() => { if (stopGeneration === p20Generation) controlMessage("p20", reason, false); return true; })
-      .catch((error) => { if (stopGeneration === p20Generation) controlMessage("p20", "STOP failed: " + controlError(error), true); return false; });
+      .catch((error) => { if (stopGeneration === p20Generation) controlMessage("p20", "STOP failed: " + controlError(error), true); return false; })
+      .finally(() => endDirectControlSession("p20"));
   }
 
   async function setP20Mode(mode) {
@@ -903,6 +1121,8 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   let p21Sequence = 0;
   let p21SequenceReady = false;
   let p21HeldDirection = "";
+  let p21HeldBase = "";
+  let p21HeldLink = "";
   let p21ActivePointer = null;
   let p21HoldTimer = 0;
   let p21Generation = 0;
@@ -933,7 +1153,10 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
 
   function noteP21ControlSuccess(link) {
     if (link === "wifi") p21WifiControlLastSuccess = Date.now();
-    else p21NrfControlLastSuccess = Date.now();
+    else {
+      p21NrfControlLastSuccess = Date.now();
+      reportPeerHealth("p21", "control", true, { transport: "nrf" });
+    }
     renderP21ControlState();
   }
 
@@ -946,7 +1169,19 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   }
 
   function nextP21Sequence() { p21Sequence += 1; return p21Sequence; }
-  function p21Request(path) { return controlGet(P21_BASE, path); }
+  async function p21Request(path, base = p21HeldBase || peerEndpoints.p21.base) {
+    const query = new URLSearchParams(path.split("?")[1] || "");
+    const command = query.get("move") || (path.includes("speed") ? "SPEED" : path.includes("mode") ? "MODE" : "");
+    const sequence = Number(query.get("seq") || 0);
+    try {
+      const result = await controlGet(base, path);
+      reportPeerHealth("p21", "control", true, { rtt: result.rtt, command, sequence, transport: "wifi" });
+      return result;
+    } catch (error) {
+      reportPeerHealth("p21", "control", false, { error: controlError(error), command, sequence, transport: "wifi" });
+      throw error;
+    }
+  }
 
   function clearP21MotionState() {
     if (p21HoldTimer) clearInterval(p21HoldTimer);
@@ -955,6 +1190,8 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     p21SpeedTimer = 0;
     p21SpeedQueued = false;
     p21HeldDirection = "";
+    p21HeldBase = "";
+    p21HeldLink = "";
     p21ActivePointer = null;
     p21PendingMove = null;
     p21MoveRequestToken = 0;
@@ -977,7 +1214,7 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   function renderP21ControlState() {
     const wifiStatus = statusFor(sources.p21);
     const wifiControlRecent = p21ControlSuccessRecent(p21WifiControlLastSuccess);
-    const wifiControlAvailable = wifiStatus !== "OFFLINE" || wifiControlRecent;
+    const wifiControlAvailable = peerEndpoints.p21.available && (wifiStatus !== "OFFLINE" || wifiControlRecent);
     const nrfControlAvailable = p21RfReachable();
     const confirmedManual = lastConfirmedPiku21Mode === "MANUAL";
     const sequenceReady = p21SelectedLink === "nrf" || p21SequenceReady;
@@ -1070,12 +1307,13 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     const pending = p21PendingMove;
     p21PendingMove = null;
     if (!pending || pending.generation !== p21Generation || p21HeldDirection !== pending.direction) return;
-    if (pending.link === "wifi" && p21SelectedLink === "wifi") issueP21WifiMove(pending.direction, pending.generation);
-    if (pending.link === "nrf" && p21SelectedLink === "nrf") issueP21NrfMove(pending.direction, pending.generation);
+    const heldLink = p21HeldLink || p21SelectedLink;
+    if (pending.link === "wifi" && heldLink === "wifi") issueP21WifiMove(pending.direction, pending.generation);
+    if (pending.link === "nrf" && heldLink === "nrf") issueP21NrfMove(pending.direction, pending.generation);
   }
 
   function sendP21Move(direction, generation) {
-    if (p21SelectedLink === "wifi") issueP21WifiMove(direction, generation);
+    if ((p21HeldLink || p21SelectedLink) === "wifi") issueP21WifiMove(direction, generation);
     else issueP21NrfMove(direction, generation);
   }
 
@@ -1086,19 +1324,22 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     p21Generation += 1;
     p21ActivePointer = event.pointerId === undefined ? "keyboard" : event.pointerId;
     p21HeldDirection = direction;
+    p21HeldBase = peerEndpoints.p21.base;
+    p21HeldLink = p21SelectedLink;
+    if (p21HeldLink === "wifi") startDirectControlSession("p21");
     button.classList.add("held");
     if (event.pointerId !== undefined) { try { button.setPointerCapture(event.pointerId); } catch (_) {} }
     const generation = p21Generation;
     sendP21Move(direction, generation);
-    const interval = p21SelectedLink === "wifi" ? P20_HOLD_MS : P21_HOLD_MS;
+    const interval = p21HeldLink === "wifi" ? P20_HOLD_MS : P21_HOLD_MS;
     p21HoldTimer = window.setInterval(() => sendP21Move(direction, generation), interval);
   }
 
-  async function sendP21StopTransport(link, generation, description) {
+  async function sendP21StopTransport(link, generation, description, base = peerEndpoints.p21.base) {
     try {
       if (link === "wifi") {
         const sequence = p21SequenceReady ? nextP21Sequence() : 1;
-        await p21Request("/cmd?move=STOP&seq=" + sequence);
+        await p21Request("/cmd?move=STOP&seq=" + sequence, base);
         noteP21ControlSuccess("wifi");
         if (generation === p21Generation) controlMessage("p21", description + " via Wi-Fi", false);
         return true;
@@ -1114,12 +1355,14 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   }
 
   function stopP21(reason = "STOP confirmed") {
-    const link = p21SelectedLink;
+    const link = p21HeldLink || p21SelectedLink;
+    const stopBase = p21HeldBase || peerEndpoints.p21.base;
     p21Generation += 1;
     clearP21MotionState();
     flashStop("p21-stop");
     controlMessage("p21", "STOP requested immediately via " + (link === "wifi" ? "Wi-Fi" : "nRF"), false);
-    return sendP21StopTransport(link, p21Generation, reason);
+    return sendP21StopTransport(link, p21Generation, reason, stopBase)
+      .finally(() => { if (link === "wifi") endDirectControlSession("p21"); });
   }
 
   async function switchP21Link(nextLink) {
@@ -1234,18 +1477,22 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
     safetyStopSent = true;
     const stopP20Needed = Boolean(p20HeldDirection) || Boolean(sources.p20.lastGood && sources.p20.lastGood.mode === "MANUAL");
     const stopP21Needed = Boolean(p21HeldDirection) || Boolean(sources.p21.lastGood && sources.p21.lastGood.mode === "MANUAL");
-    const p21Link = p21SelectedLink;
+    const p20StopBase = p20HeldBase || peerEndpoints.p20.base;
+    const p21StopBase = p21HeldBase || peerEndpoints.p21.base;
+    const p21Link = p21HeldLink || p21SelectedLink;
     p20Generation += 1;
     p21Generation += 1;
     clearP20MotionState();
     clearP21MotionState();
+    endDirectControlSession("p20");
+    endDirectControlSession("p21");
     if (stopP20Needed) {
       const sequence = p20SequenceReady ? nextP20Sequence() : 1;
-      try { fetch(P20_BASE + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
+      try { fetch(p20StopBase + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
     }
     if (stopP21Needed && p21Link === "wifi") {
       const sequence = p21SequenceReady ? nextP21Sequence() : 1;
-      try { fetch(P21_BASE + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
+      try { fetch(p21StopBase + "/cmd?move=STOP&seq=" + sequence, { method: "GET", cache: "no-store", keepalive: true }); } catch (_) {}
     }
     if (stopP21Needed && p21Link === "nrf") {
       const body = new URLSearchParams();
@@ -1276,6 +1523,10 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
   $("p21-auto").addEventListener("click", () => setP21Mode("AUTO"));
   $("p21-link-wifi").addEventListener("click", () => switchP21Link("wifi"));
   $("p21-link-nrf").addEventListener("click", () => switchP21Link("nrf"));
+  $("p20-override-set").addEventListener("click", () => changeManualEndpoint("p20", false));
+  $("p20-override-clear").addEventListener("click", () => changeManualEndpoint("p20", true));
+  $("p21-override-set").addEventListener("click", () => changeManualEndpoint("p21", false));
+  $("p21-override-clear").addEventListener("click", () => changeManualEndpoint("p21", true));
   $("sound-toggle").addEventListener("click", toggleHazardSound);
   $("alarm-silence").addEventListener("click", silenceCurrentAlarm);
   $("p21-speed").addEventListener("pointerdown", () => { p21SpeedEditing = true; });
@@ -1289,6 +1540,8 @@ const char CPS_DASHBOARD_JS[] PROGMEM = R"CPSJS((() => {
 
   renderSystemState();
   renderP21ControlState();
+  pollPeers();
+  window.setInterval(pollPeers, PEER_POLL_MS);
   startTelemetryPolling();
   window.setInterval(renderSystemState, 250);
 })();)CPSJS";

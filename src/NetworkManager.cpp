@@ -2,6 +2,7 @@
 
 #include <ESPmDNS.h>
 #include <esp_wifi.h>
+
 #include "NodeConfig.h"
 
 void NetworkManager::begin() {
@@ -28,29 +29,55 @@ void NetworkManager::begin() {
   if (esp_wifi_get_ps(&sleepMode) != ESP_OK || sleepMode != WIFI_PS_NONE) {
     Serial.println("[Network] ERROR: WiFi sleep disable failed");
   }
-
   if (!WiFi.setTxPower(WIFI_POWER_19_5dBm)) {
     Serial.println("[Network] ERROR: WiFi TX power configuration failed");
   }
-
   if (esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20) != ESP_OK) {
     Serial.println("[Network] ERROR: Soft AP 20 MHz bandwidth configuration failed");
   }
 
   if (staConfigured_) beginAssociation();
-
   Serial.printf("[Network] Soft AP %s at %s, channel=%u, TX=19.5 dBm, sleep=OFF, bandwidth=20 MHz\n",
                 NodeConfig::AP_SSID, apIp().c_str(), NodeConfig::AP_WIFI_CHANNEL);
 }
 
 void NetworkManager::update() {
   updateMdns();
-  if (!staConfigured_ || !reconnectEnabled_ || WiFi.status() == WL_CONNECTED) {
+  const uint32_t nowMs = millis();
+  const wl_status_t status = WiFi.status();
+  if (status == WL_CONNECTED) {
+    associationActive_ = false;
+    if (candidateActive_) {
+      if (candidateConnectedMs_ == 0) candidateConnectedMs_ = nowMs;
+      if (nowMs - candidateConnectedMs_ >= NodeConfig::WIFI_CANDIDATE_CONFIRM_MS) {
+        promoteCandidate();
+      }
+    }
+    return;
+  }
+
+  candidateConnectedMs_ = 0;
+  if (candidateActive_) {
+    if (status == WL_CONNECT_FAILED) {
+      failCandidate("AUTH_FAILED");
+    } else if (nowMs - candidateStartedMs_ >= NodeConfig::WIFI_CANDIDATE_TIMEOUT_MS) {
+      failCandidate(status == WL_NO_SSID_AVAIL ? "NO_AP" : "CANDIDATE_TIMEOUT");
+    }
+    return;
+  }
+
+  if (!staConfigured_ || !reconnectEnabled_) {
     associationActive_ = false;
     return;
   }
-  const uint32_t nowMs = millis();
-  if (lastConnectAttemptMs_ == 0 || nowMs - lastConnectAttemptMs_ >= NodeConfig::WIFI_RETRY_INTERVAL_MS) {
+  if (status == WL_CONNECT_FAILED) {
+    associationActive_ = false;
+    reconnectEnabled_ = false;
+    lastError_ = "LKG_AUTH_FAILED_RETRY_SUPPRESSED";
+    return;
+  }
+  if (lastConnectAttemptMs_ == 0 ||
+      nowMs - lastConnectAttemptMs_ >= NodeConfig::WIFI_RETRY_INTERVAL_MS) {
     beginAssociation();
   }
 }
@@ -59,15 +86,18 @@ bool NetworkManager::connectSta(const String& ssid, const String& password) {
   String cleanSsid = ssid;
   cleanSsid.trim();
   if (cleanSsid.isEmpty() || cleanSsid.length() > 32 || password.length() > 64) return false;
-  const bool reuseStoredPassword = cleanSsid == staSsid_ && password.isEmpty();
-  staSsid_ = cleanSsid;
-  if (!reuseStoredPassword) staPassword_ = password;
+  const bool reuseStoredPassword = lkgAvailable_ && cleanSsid == lkgSsid_ && password.isEmpty();
+  candidateSsid_ = cleanSsid;
+  candidatePassword_ = reuseStoredPassword ? lkgPassword_ : password;
+  staSsid_ = candidateSsid_;
+  staPassword_ = candidatePassword_;
   staConfigured_ = true;
+  candidateActive_ = true;
+  candidateStartedMs_ = millis();
+  candidateConnectedMs_ = 0;
   reconnectEnabled_ = true;
-  preferences_.begin("node-wifi", false);
-  preferences_.putString("ssid", staSsid_);
-  preferences_.putString("password", staPassword_);
-  preferences_.end();
+  lastError_ = "NONE";
+  stopMdns();
   WiFi.disconnect(false, false);
   beginAssociation();
   return true;
@@ -78,22 +108,28 @@ void NetworkManager::disconnectSta(bool forgetCredentials) {
     preferences_.begin("node-wifi", false);
     preferences_.clear();
     preferences_.end();
-    staSsid_ = "";
-    staPassword_ = "";
-    staConfigured_ = false;
+    lkgSsid_ = "";
+    lkgPassword_ = "";
+    lkgAvailable_ = false;
+    lastError_ = "NONE";
   }
+  candidateSsid_ = "";
+  candidatePassword_ = "";
+  candidateActive_ = false;
+  candidateStartedMs_ = 0;
+  candidateConnectedMs_ = 0;
+  staSsid_ = lkgSsid_;
+  staPassword_ = lkgPassword_;
+  staConfigured_ = lkgAvailable_;
   WiFi.disconnect(false, forgetCredentials);
   reconnectEnabled_ = false;
   associationActive_ = false;
   lastConnectAttemptMs_ = forgetCredentials ? 0 : millis();
-  if (mdnsActive_) {
-    MDNS.end();
-    mdnsActive_ = false;
-  }
+  stopMdns();
 }
 
 String NetworkManager::scanJson() {
-  int result = WiFi.scanComplete();
+  const int result = WiFi.scanComplete();
   if (!scanActive_) {
     WiFi.scanDelete();
     WiFi.scanNetworks(true, true);
@@ -133,9 +169,16 @@ int NetworkManager::channel() const { return staConnected() ? WiFi.channel() : 0
 uint8_t NetworkManager::apClients() const { return static_cast<uint8_t>(WiFi.softAPgetStationNum()); }
 bool NetworkManager::mdnsActive() const { return mdnsActive_ && staConnected(); }
 String NetworkManager::mdnsUrl() const { return mdnsActive() ? String("http://") + NodeConfig::HOSTNAME + ".local/" : ""; }
+bool NetworkManager::candidateActive() const { return candidateActive_; }
+bool NetworkManager::lastKnownGoodAvailable() const { return lkgAvailable_; }
+bool NetworkManager::reconnectEnabled() const { return reconnectEnabled_; }
+uint32_t NetworkManager::reconnectCount() const { return reconnectCount_; }
+const char* NetworkManager::lastError() const { return lastError_; }
 
 String NetworkManager::staStatusName() const {
   if (!staConfigured_) return "NOT_CONFIGURED";
+  if (candidateActive_ && staConnected()) return "CONFIRMING_CANDIDATE";
+  if (candidateActive_) return "CONNECTING_CANDIDATE";
   switch (WiFi.status()) {
     case WL_CONNECTED: return "CONNECTED";
     case WL_CONNECT_FAILED: return "AUTH_FAILED";
@@ -147,8 +190,7 @@ String NetworkManager::staStatusName() const {
 
 int NetworkManager::linkQualityPercent() const {
   if (!staConnected()) return 0;
-  const int value = 2 * (rssi() + 100);
-  return constrain(value, 0, 100);
+  return constrain(2 * (rssi() + 100), 0, 100);
 }
 
 const char* NetworkManager::linkQualityLabel() const {
@@ -160,12 +202,26 @@ const char* NetworkManager::linkQualityLabel() const {
   return "WEAK";
 }
 
+bool NetworkManager::subnetOverlap() const {
+  if (!staConnected()) return false;
+  const IPAddress sta = WiFi.localIP();
+  return sta[0] == NodeConfig::AP_IP[0] && sta[1] == NodeConfig::AP_IP[1] &&
+         sta[2] == NodeConfig::AP_IP[2];
+}
+
+bool NetworkManager::legacyFallbackAllowed() const {
+  return !staConnected() || apClients() > 0;
+}
+
 void NetworkManager::loadCredentials() {
   preferences_.begin("node-wifi", true);
-  staSsid_ = preferences_.getString("ssid", "");
-  staPassword_ = preferences_.getString("password", "");
+  lkgSsid_ = preferences_.getString("ssid", "");
+  lkgPassword_ = preferences_.getString("password", "");
   preferences_.end();
-  staConfigured_ = !staSsid_.isEmpty();
+  lkgAvailable_ = !lkgSsid_.isEmpty();
+  staSsid_ = lkgSsid_;
+  staPassword_ = lkgPassword_;
+  staConfigured_ = lkgAvailable_;
 }
 
 void NetworkManager::beginAssociation() {
@@ -173,13 +229,51 @@ void NetworkManager::beginAssociation() {
   WiFi.begin(staSsid_.c_str(), staPassword_.c_str());
   associationActive_ = true;
   lastConnectAttemptMs_ = millis();
+  ++reconnectCount_;
   Serial.printf("[Network] Connecting STA to %s\n", staSsid_.c_str());
+}
+
+void NetworkManager::promoteCandidate() {
+  preferences_.begin("node-wifi", false);
+  preferences_.putString("ssid", candidateSsid_);
+  preferences_.putString("password", candidatePassword_);
+  preferences_.end();
+  lkgSsid_ = candidateSsid_;
+  lkgPassword_ = candidatePassword_;
+  lkgAvailable_ = true;
+  candidateSsid_ = "";
+  candidatePassword_ = "";
+  candidateActive_ = false;
+  candidateStartedMs_ = 0;
+  candidateConnectedMs_ = 0;
+  lastError_ = "NONE";
+}
+
+void NetworkManager::failCandidate(const char* reason) {
+  lastError_ = reason;
+  candidateSsid_ = "";
+  candidatePassword_ = "";
+  candidateActive_ = false;
+  candidateStartedMs_ = 0;
+  candidateConnectedMs_ = 0;
+  WiFi.disconnect(false, false);
+  staSsid_ = lkgSsid_;
+  staPassword_ = lkgPassword_;
+  staConfigured_ = lkgAvailable_;
+  associationActive_ = false;
+  reconnectEnabled_ = lkgAvailable_;
+  lastConnectAttemptMs_ = 0;
+  if (lkgAvailable_) beginAssociation();
+}
+
+void NetworkManager::stopMdns() {
+  if (mdnsActive_) MDNS.end();
+  mdnsActive_ = false;
 }
 
 void NetworkManager::updateMdns() {
   if (!staConnected()) {
-    if (mdnsActive_) MDNS.end();
-    mdnsActive_ = false;
+    stopMdns();
     return;
   }
   const uint32_t nowMs = millis();

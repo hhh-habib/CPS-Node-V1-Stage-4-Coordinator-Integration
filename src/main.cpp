@@ -4,6 +4,7 @@
 #include "DisplayManager.h"
 #include "NetworkManager.h"
 #include "NodeConfig.h"
+#include "PeerRegistry.h"
 #include "PikuController.h"
 #include "RadioManager.h"
 #include "SafetyManager.h"
@@ -13,11 +14,12 @@
 SensorManager sensors;
 RadioManager radio;
 PikuController pikuController(radio);
+PeerRegistry peers;
 SafetyManager safety;
 NetworkManager network;
 DisplayManager display;
 TelemetryManager telemetry(sensors, radio, pikuController, safety, network);
-CommunicationManager communication(network, telemetry, pikuController);
+CommunicationManager communication(network, telemetry, pikuController, peers);
 
 namespace {
 uint32_t lastSerialLogMs = 0;
@@ -53,14 +55,25 @@ void setup() {
 }
 
 void loop() {
-  sensors.update();
-  safety.update(sensors.snapshot());
-  network.update();
-  radio.update();
-  pikuController.update();
-  telemetry.update();
   communication.update();
-  display.update(sensors.snapshot(), radio, safety, network);
-  logStatus();
+  bool controlActivity = communication.consumeControlActivity();
+
+  // Lease expiry and active movement refresh remain control-critical even
+  // though ordinary nRF receive diagnostics are scheduled as background work.
+  pikuController.update();
+  sensors.updateFast();
+  safety.update(sensors.snapshot());
+
+  communication.update();
+  controlActivity = communication.consumeControlActivity() || controlActivity;
+  telemetry.update();
+  network.update();
+
+  if (!controlActivity) {
+    sensors.updateBackground();
+    radio.update();
+    display.update(sensors.snapshot(), radio, safety, network);
+    logStatus();
+  }
   yield();
 }

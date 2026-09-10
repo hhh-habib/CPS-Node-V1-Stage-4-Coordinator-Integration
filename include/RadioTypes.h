@@ -40,6 +40,15 @@ struct __attribute__((packed)) RadioPacket {
   uint32_t uptimeMs = 0;
 };
 
+static_assert(sizeof(RadioPacket) == 12, "RadioPacket wire size changed");
+static_assert(offsetof(RadioPacket, sequence) == 4, "RadioPacket sequence offset changed");
+static_assert(offsetof(RadioPacket, payload0) == 6, "RadioPacket opcode offset changed");
+static_assert(offsetof(RadioPacket, payload1) == 7, "RadioPacket value offset changed");
+static_assert(offsetof(RadioPacket, uptimeMs) == 8, "RadioPacket uptime offset changed");
+static_assert(static_cast<uint8_t>(RadioCommand::Stop) == 1 &&
+              static_cast<uint8_t>(RadioCommand::Speed) == 6,
+              "Radio command opcode contract changed");
+
 static_assert(sizeof(RadioPacket) == 12, "RadioPacket layout changed");
 static_assert(sizeof(RadioPacket) <= 32, "nRF24 payload exceeds 32 bytes");
 static_assert(offsetof(RadioPacket, sequence) == 4, "RadioPacket sequence offset changed");
